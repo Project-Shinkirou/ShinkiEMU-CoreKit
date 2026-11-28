@@ -14,6 +14,82 @@ This contract builds and packages one core from its own Git checkout. The reusab
 
 The fork calls `.github/workflows/core-ci.yml` from this repository at a reviewed full SHA and passes the same SHA as `corekit-rev` for its tools checkout. Add a matrix row only when its native setup, tests, and resolved closure are implemented. For iOS use native macOS/Xcode; OHOS tooling remains local to an SDK-equipped producer. The staging CLI also runs locally with Python 3.11+.
 
+### First-party OpenHarmony inputs
+
+`build_first_party_ohos.py` builds one row from the owning repository, resolves
+its runtime and notice closure, and verifies the staged `signed-input`. It does
+not build, sign, or upload a HAP.
+
+| `--kind` | `--target` | Example `--version` | Use |
+| --- | --- | --- | --- |
+| `adv32`, `lucifen` | `aarch64-unknown-linux-ohos` | `0.1.0-beta.1` | ARM64 device composition |
+| `cmvs` | `aarch64-unknown-linux-ohos` | `0.1.0-beta.5` | ARM64 device composition |
+| `musica` | `aarch64-unknown-linux-ohos` | `0.1.0-beta.6` | ARM64 device composition |
+| `musica` | `x86_64-unknown-linux-ohos` | `0.1.0-beta.6` | Local simulator QA only |
+
+Pass the exact approved version for the selected producer. `--version` has no default.
+
+Use a Windows x64 runner with DevEco Studio and the OpenHarmony 5.0.5 native
+SDK (API 17), Visual Studio C++ Build Tools and Windows SDK for host tools,
+Git/Git LFS, Python 3.11+, Rust 1.99.1 with the selected OHOS target, and
+`cargo-about 0.9.3` on `PATH`. The SDK must include its LLVM toolchain, sysroot,
+CMake/Ninja, redistributable `libc++_shared.so` and notices. Allow the producer's
+locked Cargo and vcpkg dependencies to resolve from their pinned sources or
+preseed the runner's caches. GitHub-hosted runners do not carry this SDK; use a
+local workstation or a private SDK-equipped runner.
+
+Open the **x64 Native Tools Command Prompt for VS**, then launch
+`"%ProgramFiles%\Git\bin\bash.exe" --login` (adjust for your Git install). Use the
+native Windows Python and DevEco tools from that shell. The path pair below must
+be two sibling checkouts: the exact owning producer with its HTTPS `origin`
+(`https://github.com/Project-Shinkirou/shinki-emu-<kind>.git`), and a clean
+`CoreKit` at `58d00070ebe02030de1cde9e3d91abd696201067` with LFS files present.
+The producer Cargo manifests resolve their ABI, SDK and native recipes through
+`../CoreKit`; run the launcher from the checkout that contains it and leave the
+pinned sibling at the tooling revision.
+
+```bash
+export OHOS_SDK_NATIVE='D:/Huawei/DevEco Studio/sdk/default/openharmony/native'
+export RUSTUP_TOOLCHAIN=1.99.1
+root='E:/shinki-ohos'
+corekit="$root/CoreKit"
+target=aarch64-unknown-linux-ohos
+launcher='/path/to/reviewed/CoreKit/tools/core-ci/build_first_party_ohos.py'
+
+rustup target add "$target"
+cargo install cargo-about --version 0.9.3 --locked --features cli --bin cargo-about
+CARGO_TARGET_DIR="$root/host-tools" cargo build --locked \
+  --manifest-path "$corekit/tools/core-ci/core-closure/Cargo.toml" \
+  -p shinki-emu-core-closure
+
+args=(--source "$root/Musica" --kind musica --target "$target" \
+      --version 0.1.0-beta.6 --out "$root/private/$target/musica" \
+      --closure-tool "$root/host-tools/debug/shinki-emu-core-closure.exe")
+python -B "$launcher" "${args[@]}" --dry-run
+python -B "$launcher" "${args[@]}"
+```
+
+The Windows launcher calls `llvm/bin/clang.exe`, `clang++.exe` and `llvm-ar.exe`
+directly, not the SDK's `*-clang.sh` wrappers. A target-specific `@clang-target.rsp`
+quotes the SDK sysroot even when it contains spaces; keep `--out` a new,
+space-free path because `cc` splits its flags on whitespace. The Rust linker
+uses `--no-undefined`, a 4 KiB maximum page size, and the Manager-facing
+`libshinki_emu_core_<kind>.so` SONAME. The command preserves the already-linked
+library and uses the producer's own version and exact `HEAD` for provenance.
+`--dry-run` prints the same argv, environment overrides and response file
+contents without needing an installed SDK. It still reads the producer's Git
+`HEAD`. Use a dedicated `CARGO_TARGET_DIR` if sharing a Cargo cache across runs;
+the default is the row's `--out/target`.
+
+In a private workflow, run the last command once for each declared row after
+checking out those same inputs and provisioning the host resolver. Hand off
+`--out/artifact/<target>/shinki.emu.<kind>/` and its `origin.json` to the separate
+Manager composition input lock review. Keep the staged files on the runner by
+default, with no artifact upload step. The x86_64 row stays local-only. HAP
+assembly, signing, and publication are separate.
+
+The reusable `first-party-ohos.yml` workflow runs only by manual dispatch from the owning repository's `main`; a public repository needs branch protection. The Windows x64 self-hosted runner labeled `shinki-ohos` must provide the DevEco native SDK and the `OHOS_SDK_NATIVE` repository variable. Only a private producer can retain the inputs as an Actions artifact, and only when explicitly requested. The workflow does not assemble or sign the HAP.
+
 ### Closure JSON
 
 | Field | Required contents |

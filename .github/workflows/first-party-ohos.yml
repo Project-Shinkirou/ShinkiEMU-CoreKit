@@ -1,0 +1,75 @@
+name: Produce one first-party OpenHarmony core input
+on:
+  workflow_call:
+    inputs:
+      corekit-rev:
+        description: Exact reviewed CoreKit checkout commit
+        required: true
+        type: string
+      kind:
+        required: true
+        type: string
+      version:
+        description: Core product SemVer
+        required: true
+        type: string
+      upload:
+        description: Retain the signed-composition input as a private Actions artifact
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  ohos:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && github.repository == format('Project-Shinkirou/shinki-emu-{0}', inputs.kind)
+      && github.ref == 'refs/heads/main'
+      && (github.event.repository.private == true || github.ref_protected)
+    runs-on: ${{ fromJSON('["self-hosted","Windows","X64","shinki-ohos"]') }}
+    timeout-minutes: 180
+    env:
+      COREKIT_REV: ${{ inputs.corekit-rev }}
+      CORE_KIND: ${{ inputs.kind }}
+      CORE_VERSION: ${{ inputs.version }}
+      OHOS_SDK_NATIVE: ${{ vars.OHOS_SDK_NATIVE }}
+      TARGET: aarch64-unknown-linux-ohos
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: producer
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Project-Shinkirou/ShinkiEMU-CoreKit
+          ref: ${{ inputs.corekit-rev }}
+          path: CoreKit
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Verify toolchain and link the owning core
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:COREKIT_REV -cnotmatch '^[0-9a-f]{40}$') { throw 'CoreKit requires an exact SHA' }
+          if ((git -C producer rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong producer checkout' }
+          if (-not $env:OHOS_SDK_NATIVE) { throw 'Configure OHOS_SDK_NATIVE on the private DevEco runner' }
+          rustup target add $env:TARGET
+          cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
+          $tools = Join-Path $env:RUNNER_TEMP "shinki-ohos-tools-$env:GITHUB_RUN_ID"
+          $out = Join-Path $env:RUNNER_TEMP "shinki-ohos-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          cargo build --locked --manifest-path CoreKit/Cargo.toml -p shinki-emu-core-closure --target-dir $tools
+          "CORE_OHOS_INPUT=$out" >> $env:GITHUB_ENV
+          python -B CoreKit/tools/core-ci/build_first_party_ohos.py --kind $env:CORE_KIND --target $env:TARGET --source producer --corekit-rev $env:COREKIT_REV --version $env:CORE_VERSION --out $out --closure-tool (Join-Path $tools 'debug/shinki-emu-core-closure.exe')
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload == true && github.event.repository.private == true
+        with:
+          name: ohos-input-${{ inputs.kind }}-${{ github.sha }}
+          path: ${{ env.CORE_OHOS_INPUT }}/artifact/
+          if-no-files-found: error

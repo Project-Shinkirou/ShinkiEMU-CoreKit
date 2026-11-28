@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Build and stage one first-party OHOS signed composition input."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from stage_core import COMMIT, exact
+
+
+MINIMUM_TOOLKIT = "58d00070ebe02030de1cde9e3d91abd696201067"
+ARM64 = "aarch64-unknown-linux-ohos"
+X64 = "x86_64-unknown-linux-ohos"
+KINDS = ("adv32", "lucifen", "cmvs", "musica")
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def build_plan(kind, target, version, source, commit, sdk, out, closure_tool, corekit_rev):
+    corekit = (source.parent / "CoreKit").resolve()
+    tools = corekit / "tools/core-ci"
+    llvm = target.replace("-unknown-", "-")
+    key = target.replace("-", "_")
+    bin_dir = sdk / "llvm/bin"
+    sysroot = (sdk / "sysroot").as_posix()
+    exe = ".exe" if os.name == "nt" else ""
+    rsp = out / "clang-target.rsp"
+    flags = f"@{rsp.as_posix()}"
+    if any(c.isspace() for c in flags):
+        raise ValueError("--out must have no whitespace (cc splits CFLAGS and CXXFLAGS on whitespace)")
+    response = f'--target={llvm}\n"--sysroot={sysroot}"\n'
+    clang = str(bin_dir / f"clang{exe}")
+    env = {
+        "OHOS_SDK_NATIVE": str(sdk),
+        f"CARGO_TARGET_{key.upper()}_LINKER": clang,
+        f"CC_{key}": clang,
+        f"CXX_{key}": str(bin_dir / f"clang++{exe}"),
+        f"AR_{key}": str(bin_dir / f"llvm-ar{exe}"),
+        f"CFLAGS_{key}": flags,
+        f"CXXFLAGS_{key}": flags,
+        f"CXXSTDLIB_{key}": "c++_shared",
+        f"CMAKE_GENERATOR_{key}": "Ninja",
+        f"BINDGEN_EXTRA_CLANG_ARGS_{key}": f'--target={llvm} --sysroot="{sysroot}"',
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join((
+            "-C", f"link-arg={flags}", "-C", "link-arg=-Wl,--no-undefined,-z,max-page-size=4096",
+        )),
+        "CARGO_TARGET_DIR": str(Path(os.environ.get("CARGO_TARGET_DIR") or out / "target").resolve()),
+        "SHINKI_EMU_PRODUCT_VERSION": version,
+        "SHINKI_EMU_PRODUCT_SOURCE_COMMIT": commit,
+    }
+    producer = f"shinki-emu-{kind}"
+    package = f"shinki-emu-core-{producer}"
+    plugin = f"shinki.emu.{kind}"
+    repo = f"https://github.com/Project-Shinkirou/{producer}"
+    artifact = out / "artifact"
+    cargo_messages = out / "cargo.jsonl"
+    closure = out / "closure.json"
+    composition = ["--plugin-id", plugin, "--target", target, "--mode", "signed-input"]
+    common = ["--source", str(source), "--producer", producer, "--library-package", package,
+              "--cargo-messages", str(cargo_messages), *composition]
+    return {
+        "cwd": str(source),
+        "corekit": str(corekit),
+        "corekit_rev": corekit_rev,
+        "path_prepend": str(sdk / "build-tools/cmake/bin"),
+        "env": env,
+        "response": {"path": str(rsp), "contents": response},
+        "commands": {
+            "cargo": ["cargo", "rustc", "--locked", "--release", "--lib", "-p", package,
+                      "--target", target, "--message-format=json", "--", "-C",
+                      f"link-arg=-Wl,-soname,libshinki_emu_core_{kind}.so"],
+            "closure": [str(closure_tool), *common, "--corekit", str(corekit), "--output", str(closure)],
+            "stage": [sys.executable, "-B", str(tools / "stage_core.py"), *common,
+                      "--repo", repo, "--commit", commit, "--version", version,
+                      "--closure", str(closure), "--output", str(artifact)],
+            "verify": [sys.executable, "-B", str(tools / "verify_core_asset.py"), str(artifact), *composition],
+        },
+        "repo": repo,
+        "staged_input": str(artifact / target / plugin),
+    }
+
+
+def build(out, plan):
+    source = Path(plan["cwd"])
+    corekit = Path(plan["corekit"])
+    revision = plan["corekit_rev"]
+    if git(corekit, "rev-parse", "HEAD") != revision:
+        raise ValueError(f"{corekit} must be checked out at {revision}")
+    for checkout in (source, corekit):
+        if git(checkout, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
+            raise ValueError(f"{checkout} has tracked changes")
+    if git(source, "remote", "get-url", "origin").removesuffix(".git").lower() != plan["repo"].lower():
+        raise ValueError(f"{source} origin must be {plan['repo']}")
+
+    env = {**os.environ, **plan["env"]}
+    env["PATH"] = os.pathsep.join((plan["path_prepend"], env.get("PATH", os.defpath)))
+    commands = plan["commands"]
+    out.mkdir(parents=True)
+    response = plan["response"]
+    Path(response["path"]).write_text(response["contents"], encoding="utf-8", newline="\n")
+    with (out / "cargo.jsonl").open("wb") as messages, (out / "compile.log").open("wb") as log:
+        subprocess.run(commands["cargo"], cwd=source, env=env, stdout=messages, stderr=log, check=True)
+    with (out / "closure.log").open("wb") as log:
+        subprocess.run(commands["closure"], cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    for step in ("stage", "verify"):
+        subprocess.run(commands[step], cwd=source, env=env, check=True)
+    print(plan["staged_input"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=KINDS, required=True)
+    parser.add_argument("--target", choices=(ARM64, X64), required=True, help="x86_64 is Musica local QA only")
+    parser.add_argument("--source", type=Path, default=Path.cwd(), help="owning Git checkout (default: current directory)")
+    parser.add_argument("--version", required=True, help="exact core product SemVer")
+    parser.add_argument("--out", type=Path, required=True, help="new private build and staging directory")
+    parser.add_argument("--closure-tool", type=Path, required=True, help="host resolver built from the pinned CoreKit")
+    parser.add_argument("--corekit-rev", default=MINIMUM_TOOLKIT, help="exact sibling CoreKit SHA used to build the host resolver")
+    parser.add_argument("--dry-run", action="store_true", help="print the command plan without writing or probing the SDK")
+    args = parser.parse_args()
+    if args.target == X64 and args.kind != "musica":
+        parser.error("x86_64-unknown-linux-ohos is only declared for Musica local QA")
+    sdk = os.environ.get("OHOS_SDK_NATIVE")
+    if not sdk:
+        parser.error("set OHOS_SDK_NATIVE to the DevEco native SDK path")
+    source, out = args.source.resolve(), args.out.resolve()
+    try:
+        commit = git(source, "rev-parse", "HEAD")
+        plan = build_plan(args.kind, args.target, args.version, source, commit, Path(sdk).resolve(),
+                          out, args.closure_tool.resolve(), exact(COMMIT, args.corekit_rev, "CoreKit commit"))
+        if args.dry_run:
+            print(json.dumps(plan, indent=2))
+        else:
+            build(out, plan)
+    except subprocess.CalledProcessError as error:
+        print(f"{parser.prog}: {error}; build logs (if created): {out}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as error:
+        print(f"{parser.prog}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
