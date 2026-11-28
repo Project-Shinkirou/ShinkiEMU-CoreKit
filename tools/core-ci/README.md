@@ -12,7 +12,7 @@ This contract builds and packages one core from its own Git checkout. The reusab
 4. For fork artifacts, pass a reviewed, Git-tracked attribution JSON relative to the producer checkout. Fields: `adapter_branch`, `release_sequence`, and `upstream_identity` with `repo`, `ref_kind`, `ref_name`, `commit`. The packer derives the adapter URL/SHA from the explicitly designated repository and verified clean checkout; it computes the existing `CoreIdentity` version from those fields. `frozen_attribution` is historical input for planning, not proof of a new reservation. Check the current public catalog and allocator before accepting a number for a new build. Never reuse a published sequence; a previously reserved but unpublished number is usable only with the release owner's confirmation. The workflow has no sequence counter and no publish job.
 5. For first-party artifacts, pass `version` instead of `attribution`. The workflow injects `SHINKI_EMU_PRODUCT_VERSION` and `SHINKI_EMU_PRODUCT_SOURCE_COMMIT` before the build. The core should test that its descriptor reports its own repo version and commit. `source-commit.txt` is the exact 40-byte core checkout SHA, covered by the package manifest; it is not Manager's SHA.
 
-Transplant the two Python scripts into `tools/core-ci/` and the reusable `.github/workflows/core-ci.yml` into CoreKit along with its independently staged closure crate. The fork calls the reusable workflow at a reviewed full SHA and passes the same SHA as `corekit-rev` for its tools checkout. The other inputs select the runner, target, mode, plugin ID, package names and attribution/version described above. Add a matrix row only when its native setup, tests, and resolved closure are implemented. For iOS use native macOS/Xcode; OHOS tooling remains local to an SDK-equipped producer. The staging CLI also runs locally with Python 3.11+.
+The fork calls `.github/workflows/core-ci.yml` from this repository at a reviewed full SHA and passes the same SHA as `corekit-rev` for its tools checkout. Add a matrix row only when its native setup, tests, and resolved closure are implemented. For iOS use native macOS/Xcode; OHOS tooling remains local to an SDK-equipped producer. The staging CLI also runs locally with Python 3.11+.
 
 ### Closure JSON
 
@@ -46,3 +46,23 @@ For every row, reconcile any Cargo patches previously injected by the Manager wo
 ## Narrow acceptance
 
 After one migrated producer creates a real `cargo.jsonl` and `closure.json`, run `python stage_core.py --help` for the explicit input flags, then stage that single target. Run `python -B verify_core_asset.py OUTPUT --plugin-id ID --target TRIPLE --mode standalone` (or `signed-input`). The checker reads every staged member and checks the manifest, receipt and actual digests. For a negative gate, copy the closure outside the checkout and change one required file digest or its target: staging must exit nonzero and leave no new output. For signed composition, additionally verify the CoreKit/Manager reviewed lock before consumption. No native installer or target acceptance is inferred from a legacy release ZIP.
+
+## Publishing an independent core
+
+After the split Manager release is public, prepare `redistribution.zip` with a root `SOURCE.md`, all applicable source or relink materials, and the original notices. Keep private grants and signing credentials out of the archive. Review the actual archives and keep a local `redistribution.json` with:
+
+- `manager`: exact public Manager `tag` and `commit`.
+- `repo` and `source_commit`: the owning core repository URL and exact producer SHA.
+- `packages`: a map from each selected platform ZIP name to its reviewed SHA-256.
+- `archive`: `{name, size, sha256}` for `redistribution.zip`.
+- `attachments`: additional `{name, size, sha256}` records for any `redistribution-*.zip`; otherwise `[]`.
+
+From a clean checkout of the owning producer, verify local evidence before publication:
+
+```sh
+python -B /path/to/CoreKit/tools/core-ci/publish_core.py \
+  --source . --review /path/to/redistribution.json \
+  --artifact /path/to/windows --artifact /path/to/linux
+```
+
+Pass `--publish` only after review. It checks the Manager release and exact core source anonymously, creates a draft in the owning repo, compares all uploaded archive hashes, reserves a new tag at the exact producer commit, and promotes the draft. Existing tags are not overwritten. The command does not edit the Manager catalog; add its verified public URLs and byte digests to the catalog through the normal metadata review.
