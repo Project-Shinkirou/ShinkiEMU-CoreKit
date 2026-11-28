@@ -1,0 +1,80 @@
+[package]
+name = "shinki-emu-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+runtime = ["dep:serde", "dep:shinki-emu-abi"]
+gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
+video-ffmpeg = ["dep:roukaku-media", "roukaku-media/ffmpeg-vcpkg", "dep:tempfile", "dep:ffmpeg-next"]
+subtitle = ["dep:roukaku-subtitle"]
+audio = ["dep:kira", "dep:symphonia"]
+device-audio = ["runtime", "dep:rubato", "dep:cpal", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:ndk-context"]
+default = ["text", "image", "archive", "cache"]
+archive = ["dep:roukaku-core", "dep:roukaku-byte-source", "dep:serde", "dep:serde_json", "dep:schemars"]
+cache = ["dep:roukaku-core", "dep:lru", "dep:windows"]
+text = ["dep:roukaku-core", "dep:roukaku-text"]
+image = ["dep:image", "dep:lru"]
+
+[dependencies]
+shinki-emu-abi = { path = "../../FamilyApi/shinki-emu-abi", optional = true }
+cpal = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+roukaku-platform = { workspace = true, optional = true }
+roukaku-platform-common = { workspace = true, optional = true }
+tracing.workspace = true
+roukaku-media = { workspace = true, optional = true }
+roukaku-subtitle = { workspace = true, optional = true }
+kira = { workspace = true, optional = true }
+symphonia = { workspace = true, optional = true }
+rubato = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+roukaku-byte-source = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+lru = { workspace = true, optional = true }
+roukaku-core = { workspace = true, optional = true }
+roukaku-media-core = { workspace = true }
+roukaku-text = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = { version = "0.1.1", optional = true }
+
+# Unify the decoder's native linkage with the target's pinned static vcpkg tree.
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))'.dependencies]
+ffmpeg-next = { workspace = true, optional = true, features = ["static"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
+[build-dependencies]
+cc = "1.10.0"
+
+[[test]]
+name = "texture_cache"
+required-features = ["image"]
+
+[[test]]
+name = "profile"
+required-features = ["archive"]
+
+[[test]]
+name = "video_worker"
+required-features = ["video-ffmpeg"]
+
+[[test]]
+name = "video_pcm"
+required-features = ["video-ffmpeg"]
+
+[[test]]
+name = "subtitle_scene"
+required-features = ["subtitle"]

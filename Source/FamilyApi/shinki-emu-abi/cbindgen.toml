@@ -1,0 +1,11 @@
+language = "C"
+include_guard = "SHINKI_EMU_ABI_H"
+autogen_warning = "/* Generated from shinki-emu-abi Rust types by cbindgen 0.29.2. Do not edit. */"
+cpp_compat = true
+usize_is_size_t = true
+style = "both"
+sys_includes = ["stdint.h", "stddef.h"]
+
+[export]
+include = ["CoreApi", "Query", "CpuLease", "FrameSurface", "OpenRequest", "OpenRequestTextV1", "OpenRequestGpuV1", "OpenRequestDirectoriesV1", "AsyncTextServiceV1", "GpuSceneServiceV1", "GpuSceneServiceV2", "OpenResult", "SessionState", "Descriptor", "RenderExtentSupport", "ProbeResult", "InputEvent", "ConfigField", "ConfigEntry", "Diagnostics", "HostServices", "AndroidContextV1", "ModuleOwnerApi", "SessionMenuApi", "SessionMenuItem", "ConfigPathsV1"]
+prefix = "ShinkiEmu"

@@ -1,0 +1,25 @@
+name: ABI and C header
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  abi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: cargo test --locked -p shinki-emu-abi --all-features
+      - run: cargo install --locked cbindgen@0.29.2
+      - name: Verify the committed C ABI header
+        shell: bash
+        run: |
+          abi=Source/FamilyApi/shinki-emu-abi
+          cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          cbindgen --config "$abi/cbindgen.toml" --crate shinki-emu-abi --metadata "$RUNNER_TEMP/metadata.json" --output "$RUNNER_TEMP/shinki_emu.h" "$abi"
+          git diff --no-index --exit-code "$abi/include/shinki_emu.h" "$RUNNER_TEMP/shinki_emu.h"
+          cc -std=c11 -fsyntax-only -x c "$RUNNER_TEMP/shinki_emu.h"
