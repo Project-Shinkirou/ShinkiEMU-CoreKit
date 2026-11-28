@@ -116,6 +116,9 @@ pub fn install_shared(name: &str) -> Result<Installation> {
     let triplet: &str = match (name, target.as_str()) {
         ("ffmpeg", "x86_64-pc-windows-msvc") => &lock.ffmpeg_windows_triplet,
         ("subtitle", "x86_64-pc-windows-msvc") => &lock.subtitle_windows_triplet,
+        // The Manager already loads the system Fontconfig through GTK. Keep the
+        // pinned subtitle stack local to the core instead of sharing its SONAME.
+        ("subtitle", "x86_64-unknown-linux-gnu") => "x64-linux",
         ("ffmpeg" | "subtitle", _) => target_triplet(&target)?,
         _ => bail!("unknown shared manifest {name}"),
     };

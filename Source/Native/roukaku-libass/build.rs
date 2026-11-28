@@ -23,7 +23,7 @@ fn main() -> anyhow::Result<()> {
         let program = installation.pkg_config_program(&target)?;
         configure_pkg_config(&target, &installation.pkg_config_dirs(), &program)?;
         pkg_config::Config::new()
-            .statik(target != "x86_64-unknown-linux-gnu")
+            .statik(true)
             .exactly_version("0.17.5")
             .probe("libass")?;
     }
