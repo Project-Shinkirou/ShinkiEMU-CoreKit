@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Verify a staged core artifact's complete manifest and byte digests."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import stat
+import sys
+import zipfile
+
+from stage_core import ABI, COMMIT, DIGEST, FIRST_PARTY, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
+from stage_core import PRODUCT_COMMIT, SCHEMA, decode_json, digest, exact, fields, json_doc, plain, portable
+from stage_core import repo_parts, require
+
+
+def manifest_records(data, plugin_id, origin, version=None):
+    require(len(data) <= MAX_MANIFEST, "core manifest exceeds package bounds")
+    manifest = decode_json(data)
+    require(manifest["schema"] == SCHEMA and manifest["abi"] == ABI and manifest["plugin_id"] == plugin_id and
+            (version is None or manifest["version"] == version), "manifest does not match the build identity")
+    library = portable(manifest["library"])
+    require("/" not in library, "manifest native library is not a basename")
+    records = {}
+    seen = {"core.json", "origin.json"}
+    for record in manifest["files"]:
+        fields(record, "path sha256", "file record")
+        name = portable(record["path"])
+        require(name.lower() not in seen, f"duplicate file record: {name}")
+        seen.add(name.lower())
+        records[name] = exact(DIGEST, record["sha256"], "file SHA-256")
+    require(library in records and any(name.startswith("licenses/") for name in records),
+            "manifest must include the exact native library and license evidence")
+    commit = exact(COMMIT, origin["commit"], "origin commit")
+    repo = origin["repo"]
+    require(repo_parts(repo)[0] == "Project-Shinkirou", "origin repo is outside Project-Shinkirou")
+    if plugin_id in FIRST_PARTY:
+        require("identity" not in manifest and
+                records.get(PRODUCT_COMMIT) == hashlib.sha256(commit.encode("ascii")).hexdigest(),
+                "first-party manifest does not bind the checkout commit")
+    else:
+        adapter = manifest["identity"]["adapter"]
+        require(adapter["repo"] == repo and adapter["commit"] == commit and PRODUCT_COMMIT not in records,
+                "adapter identity does not match the checkout")
+    return records
+
+
+def verify_standalone(root, plugin_id, target):
+    receipt = json_doc(root / "receipt.json")
+    require(receipt["target"] == target and receipt["plugin_id"] == plugin_id, "receipt target or plugin mismatch")
+    record = fields(receipt["archive"], "name size sha256", "archive record")
+    filename = portable(record["name"])
+    require("/" not in filename and filename.endswith(".zip"), "invalid standalone archive filename")
+    archive = plain(root / filename, file=True)
+    require(0 < archive.stat().st_size == record["size"] <= MAX_ARCHIVE and digest(archive) == record["sha256"],
+            "standalone archive does not match the receipt")
+    require({path.name for path in root.iterdir()} == {filename, "core.json", "receipt.json"},
+            "unexpected standalone artifact output")
+    data = plain(root / "core.json", file=True).read_bytes()
+    require(hashlib.sha256(data).hexdigest() == receipt["manifest_sha256"], "manifest does not match receipt")
+    expected = manifest_records(data, plugin_id, receipt, receipt["version"])
+    with zipfile.ZipFile(archive) as package:
+        members = package.infolist()
+        require(len(members) == len(expected) + 1 <= MAX_ENTRIES and
+                sum(member.file_size for member in members) <= MAX_EXTRACTED,
+                "standalone archive exceeds package bounds")
+        require(set(package.namelist()) == expected.keys() | {"core.json"}, "ZIP contains unlisted or missing files")
+        require(package.getinfo("core.json").file_size == len(data) and package.read("core.json") == data,
+                "embedded and detached manifests differ")
+        for member in members:
+            require(not member.is_dir() and not stat.S_ISLNK(member.external_attr >> 16),
+                    f"ZIP member is not a regular file: {member.filename}")
+            if member.filename != "core.json":
+                with package.open(member) as file:
+                    require(hashlib.file_digest(file, "sha256").hexdigest() == expected[member.filename],
+                            f"ZIP file hash mismatch: {member.filename}")
+
+
+def verify_signed_input(root, plugin_id, target):
+    directory = root / portable(target) / portable(plugin_id)
+    origin = fields(json_doc(directory / "origin.json"), "repo commit target manifest_sha256", "origin record")
+    require(origin["target"] == target, "origin target mismatch")
+    data = plain(directory / "core.json", file=True).read_bytes()
+    require(hashlib.sha256(data).hexdigest() == origin["manifest_sha256"], "manifest does not match origin")
+    expected = manifest_records(data, plugin_id, origin)
+    actual = set()
+    for item in root.rglob("*"):
+        plain(item)
+        if item.is_file():
+            actual.add(item.relative_to(directory).as_posix())
+    require(actual == expected.keys() | {"core.json", "origin.json"}, "signed input has unlisted or missing files")
+    for name, sha256 in expected.items():
+        require(digest(directory / name) == sha256, f"signed input file hash mismatch: {name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--plugin-id", required=True)
+    parser.add_argument("--target", required=True)
+    parser.add_argument("--mode", choices=("standalone", "signed-input"), required=True)
+    args = parser.parse_args()
+    try:
+        root = plain(args.output.absolute())
+        if args.mode == "standalone":
+            verify_standalone(root, args.plugin_id, args.target)
+        else:
+            verify_signed_input(root, args.plugin_id, args.target)
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+        print(f"verify_core_asset: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

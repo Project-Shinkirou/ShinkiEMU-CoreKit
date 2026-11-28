@@ -9,6 +9,8 @@ members = [
     "Source/Families/shinki-emu-lucifen-formats",
     "Source/Families/shinki-emu-musica-format",
     "Source/Families/shinki-emu-musica-keys",
+    "Source/Families/shinki-emu-musica-patch-tools",
+    "tools/core-ci/core-closure",
 ]
 default-members = [
     "Source/FamilyApi/shinki-emu-abi",
@@ -17,6 +19,7 @@ default-members = [
     "Source/Families/shinki-emu-lucifen-formats",
     "Source/Families/shinki-emu-musica-format",
     "Source/Families/shinki-emu-musica-keys",
+    "Source/Families/shinki-emu-musica-patch-tools",
 ]
 
 [workspace.package]
