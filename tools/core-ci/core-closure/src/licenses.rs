@@ -28,9 +28,6 @@ pub(crate) fn entries(
     if !build.features.is_empty() {
         command.args(["--features", &build.features.join(" ")]);
     }
-    if let Some(corekit) = &corekit {
-        command.arg("--include-local").arg(corekit);
-    }
     let status = command.arg(tools.join("about.hbs")).status()
         .context("run cargo-about 0.9.3 to generate the selected core's Rust notices")?;
     ensure!(status.success(), "cargo-about failed for {target}: {status}");
