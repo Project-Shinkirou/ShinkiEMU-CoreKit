@@ -8,22 +8,15 @@ from pathlib import Path
 import subprocess
 import sys
 
-from stage_core import COMMIT, exact
+from stage_core import COMMIT, OHOS, checked_source, exact, git, ohos_spec, product_spec, product_version, require
 
 
 MINIMUM_TOOLKIT = "58d00070ebe02030de1cde9e3d91abd696201067"
-ARM64 = "aarch64-unknown-linux-ohos"
-X64 = "x86_64-unknown-linux-ohos"
-KINDS = ("adv32", "lucifen", "cmvs", "musica")
 
 
-def git(root, *args):
-    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
-
-
-def build_plan(kind, target, version, source, commit, sdk, out, closure_tool, corekit_rev):
+def build_plan(spec, ohos, target, version, source, commit, sdk, out, closure_tool, corekit_rev):
     corekit = (source.parent / "CoreKit").resolve()
-    tools = corekit / "tools/core-ci"
+    tools = Path(__file__).resolve().parent
     llvm = target.replace("-unknown-", "-")
     key = target.replace("-", "_")
     bin_dir = sdk / "llvm/bin"
@@ -53,10 +46,11 @@ def build_plan(kind, target, version, source, commit, sdk, out, closure_tool, co
         "SHINKI_EMU_PRODUCT_VERSION": version,
         "SHINKI_EMU_PRODUCT_SOURCE_COMMIT": commit,
     }
-    producer = f"shinki-emu-{kind}"
-    package = f"shinki-emu-core-{producer}"
-    plugin = f"shinki.emu.{kind}"
-    repo = f"https://github.com/Project-Shinkirou/{producer}"
+    producer = ohos["producer"]
+    package = ohos["library_package"]
+    soname = ohos["targets"][target]["soname"]
+    plugin = spec["plugin_id"]
+    repo = spec["repo"]
     artifact = out / "artifact"
     cargo_messages = out / "cargo.jsonl"
     closure = out / "closure.json"
@@ -73,7 +67,7 @@ def build_plan(kind, target, version, source, commit, sdk, out, closure_tool, co
         "commands": {
             "cargo": ["cargo", "rustc", "--locked", "--release", "--lib", "-p", package,
                       "--target", target, "--message-format=json", "--", "-C",
-                      f"link-arg=-Wl,-soname,libshinki_emu_core_{kind}.so"],
+                      f"link-arg=-Wl,-soname,{soname}"],
             "closure": [str(closure_tool), *common, "--corekit", str(corekit), "--output", str(closure)],
             "stage": [sys.executable, "-B", str(tools / "stage_core.py"), *common,
                       "--repo", repo, "--commit", commit, "--version", version,
@@ -85,17 +79,16 @@ def build_plan(kind, target, version, source, commit, sdk, out, closure_tool, co
     }
 
 
-def build(out, plan):
+def build(out, plan, workflow_target):
     source = Path(plan["cwd"])
     corekit = Path(plan["corekit"])
     revision = plan["corekit_rev"]
     if git(corekit, "rev-parse", "HEAD") != revision:
         raise ValueError(f"{corekit} must be checked out at {revision}")
-    for checkout in (source, corekit):
-        if git(checkout, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
-            raise ValueError(f"{checkout} has tracked changes")
-    if git(source, "remote", "get-url", "origin").removesuffix(".git").lower() != plan["repo"].lower():
-        raise ValueError(f"{source} origin must be {plan['repo']}")
+    if git(corekit, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
+        raise ValueError(f"{corekit} has tracked changes")
+    if workflow_target is not None:
+        subprocess.run(["rustup", "target", "add", workflow_target], check=True)
 
     env = {**os.environ, **plan["env"]}
     env["PATH"] = os.pathsep.join((plan["path_prepend"], env.get("PATH", os.defpath)))
@@ -114,8 +107,10 @@ def build(out, plan):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=KINDS, required=True)
-    parser.add_argument("--target", choices=(ARM64, X64), required=True, help="x86_64 is Musica local QA only")
+    parser.add_argument("--kind", required=True, help="expected kind from the producer's plugin ID")
+    row = parser.add_mutually_exclusive_group(required=True)
+    row.add_argument("--target", choices=sorted(OHOS), help="OpenHarmony target declared by the producer")
+    row.add_argument("--workflow", action="store_true", help="select and install the producer's CI target")
     parser.add_argument("--source", type=Path, default=Path.cwd(), help="owning Git checkout (default: current directory)")
     parser.add_argument("--version", required=True, help="exact core product SemVer")
     parser.add_argument("--out", type=Path, required=True, help="new private build and staging directory")
@@ -123,20 +118,30 @@ def main():
     parser.add_argument("--corekit-rev", default=MINIMUM_TOOLKIT, help="exact sibling CoreKit SHA used to build the host resolver")
     parser.add_argument("--dry-run", action="store_true", help="print the command plan without writing or probing the SDK")
     args = parser.parse_args()
-    if args.target == X64 and args.kind != "musica":
-        parser.error("x86_64-unknown-linux-ohos is only declared for Musica local QA")
     sdk = os.environ.get("OHOS_SDK_NATIVE")
     if not sdk:
         parser.error("set OHOS_SDK_NATIVE to the DevEco native SDK path")
     source, out = args.source.resolve(), args.out.resolve()
     try:
         commit = git(source, "rev-parse", "HEAD")
-        plan = build_plan(args.kind, args.target, args.version, source, commit, Path(sdk).resolve(),
+        spec = product_spec(source, commit)
+        repo = spec["repo"]
+        checked_source(source, repo, commit)
+        require(spec["plugin_id"] == f"shinki.emu.{args.kind}", "--kind does not match the tracked producer")
+        ohos = ohos_spec(spec)
+        target = args.target
+        if args.workflow:
+            require(repo == f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}",
+                    "tracked producer does not match the workflow repository")
+            target = next((name for name, row in ohos["targets"].items() if row["workflow"]), None)
+        require(target in ohos["targets"], "requested OpenHarmony row is not declared by the producer")
+        version = product_version(args.version)
+        plan = build_plan(spec, ohos, target, version, source, commit, Path(sdk).resolve(),
                           out, args.closure_tool.resolve(), exact(COMMIT, args.corekit_rev, "CoreKit commit"))
         if args.dry_run:
             print(json.dumps(plan, indent=2))
         else:
-            build(out, plan)
+            build(out, plan, target if args.workflow else None)
     except subprocess.CalledProcessError as error:
         print(f"{parser.prog}: {error}; build logs (if created): {out}", file=sys.stderr)
         return 1

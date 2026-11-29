@@ -33,7 +33,6 @@ jobs:
       CORE_KIND: ${{ inputs.kind }}
       CORE_VERSION: ${{ inputs.version }}
       OHOS_SDK_NATIVE: ${{ vars.OHOS_SDK_NATIVE }}
-      TARGET: aarch64-unknown-linux-ohos
       RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
       - uses: actions/checkout@v7
@@ -59,14 +58,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if ($env:COREKIT_REV -cnotmatch '^[0-9a-f]{40}$') { throw 'CoreKit requires an exact SHA' }
           if ((git -C producer rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong producer checkout' }
+          if ((git -C CoreKit rev-parse HEAD).Trim() -cne $env:COREKIT_REV) { throw 'Wrong CoreKit checkout' }
           if (-not $env:OHOS_SDK_NATIVE) { throw 'Configure OHOS_SDK_NATIVE on the private DevEco runner' }
-          rustup target add $env:TARGET
           cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
           $tools = Join-Path $env:RUNNER_TEMP "shinki-ohos-tools-$env:GITHUB_RUN_ID"
           $out = Join-Path $env:RUNNER_TEMP "shinki-ohos-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           cargo build --locked --manifest-path CoreKit/Cargo.toml -p shinki-emu-core-closure --target-dir $tools
           "CORE_OHOS_INPUT=$out" >> $env:GITHUB_ENV
-          python -B CoreKit/tools/core-ci/build_first_party_ohos.py --kind $env:CORE_KIND --target $env:TARGET --source producer --corekit-rev $env:COREKIT_REV --version $env:CORE_VERSION --out $out --closure-tool (Join-Path $tools 'debug/shinki-emu-core-closure.exe')
+          python -B CoreKit/tools/core-ci/build_first_party_ohos.py --kind $env:CORE_KIND --workflow --source producer --corekit-rev $env:COREKIT_REV --version $env:CORE_VERSION --out $out --closure-tool (Join-Path $tools 'debug/shinki-emu-core-closure.exe')
       - uses: actions/upload-artifact@v7
         if: inputs.upload == true && github.event.repository.private == true
         with:

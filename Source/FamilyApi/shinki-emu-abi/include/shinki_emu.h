@@ -208,6 +208,12 @@
 
 #define ShinkiEmuMODULE_OWNER_VERSION 1
 
+#define ShinkiEmuPATCH_TRANSFORM_VERSION 1
+
+#define ShinkiEmuMAX_PATCH_OPERATION_BYTES 64
+
+#define ShinkiEmuMAX_PATCH_PARAMETERS_BYTES (1024 * 1024)
+
 #define ShinkiEmuLOG_ERROR 1
 
 #define ShinkiEmuLOG_WARN 2
@@ -356,6 +362,8 @@
 #define ShinkiEmuFRAME_UNCHANGED 2
 
 #define ShinkiEmuMAX_FRAME_BYTES ((512 * 1024) * 1024)
+
+typedef struct ShinkiEmuOption_PatchWrite ShinkiEmuOption_PatchWrite;
 
 typedef int32_t ShinkiEmuStatus;
 
@@ -1078,6 +1086,28 @@ typedef struct ShinkiEmuConfigPathsV1 {
   const struct ShinkiEmuConfigPathFieldV1 *fields;
   size_t count;
 } ShinkiEmuConfigPathsV1;
+
+/**
+ * Optional `shinki.emu.patch_transform` table, immutable for the library lifetime.
+ * Invoke synchronously on the core's owner thread, without a game session. Neither
+ * side retains pointers, starts asynchronous work, or unwinds across the ABI.
+ */
+typedef struct ShinkiEmuPatchTransformV1 {
+  struct ShinkiEmuHeader header;
+  /**
+   * Transform one binary resource. The operation is a nonempty ASCII name,
+   * the parameters a UTF-8 JSON object, and `input` an arbitrary byte span.
+   * No filesystem authority or game directories are passed to the core.
+   * `write` is required and may be invoked zero or more times. On failure the
+   * host discards the entire result; unknown operations return UNSUPPORTED.
+   */
+  ShinkiEmuStatus (*transform)(struct ShinkiEmuBytes operation,
+                               struct ShinkiEmuBytes input,
+                               struct ShinkiEmuBytes parameters,
+                               void *context,
+                               struct ShinkiEmuOption_PatchWrite write,
+                               struct ShinkiEmuError *error);
+} ShinkiEmuPatchTransformV1;
 
 #define ShinkiEmuOK 0
 

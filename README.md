@@ -1,6 +1,6 @@
 # ShinkiEMU CoreKit
 
-Shared ABI, SDK, native build inputs, and format readers for ShinkiEMU core repositories and Manager. The initial extraction is from [ShinkiEMU `1114b4ccf772557637dc6545d153356b31c0f1c4`](https://github.com/Project-Shinkirou/ShinkiEMU/tree/1114b4ccf772557637dc6545d153356b31c0f1c4). The C ABI remains `shinki.emu.native.c.v3`.
+Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. The base ABI remains `shinki.emu.native.c.v3`.
 
 | Cargo package | Path |
 | --- | --- |
@@ -9,11 +9,10 @@ Shared ABI, SDK, native build inputs, and format readers for ShinkiEMU core repo
 | `shinki-emu-build` | `Source/Tools/shinki-emu-build` |
 | `shinki-emu-ffmpeg` | `Source/Native/shinki-emu-ffmpeg` |
 | `roukaku-libass` | `Source/Native/roukaku-libass` |
-| `shinki-emu-lucifen-formats` | `Source/Families/shinki-emu-lucifen-formats` |
-| `shinki-emu-musica-format` | `Source/Families/shinki-emu-musica-format` |
-| `shinki-emu-musica-keys` | `Source/Families/shinki-emu-musica-keys` |
 
 C and C++ consumers use `Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h`. CI runs the Rust ABI contract tests, regenerates the header with cbindgen 0.29.2, compares it with the committed header, and checks C syntax.
+
+`shinki.emu.patch_transform` v1 is an optional `CoreApi.extension`: the host passes one resource and JSON parameters, and the selected core emits bytes to a host-owned sink. It does not open a game session, access game paths or grant a recipe filesystem privileges.
 
 ## Consuming CoreKit
 
@@ -34,4 +33,4 @@ SHINKI_EMU_WORK_ROOT = { value = ".work", relative = true }
 
 Cargo supplies the absolute path to the consumer's work directory; without that setting, the helper uses the calling build script's `OUT_DIR/.work`. The vcpkg checkout, installs, downloads, and cache live there. `SHINKI_EMU_VCPKG_ROOT` can select an existing checkout at the pinned revision; a relative value is resolved beside the work directory. Native redistribution inputs and notices remain in `native-inputs.json` in the producing crate's Cargo `OUT_DIR`.
 
-`Assets/Fonts` contains public Noto fonts and their original OFL texts. The public CC0 video fixture under `Fixtures/Media` supports SDK decoder regressions. The font and video blobs are stored directly in Git so Cargo Git checkouts contain the actual bytes. See [third-party notices](THIRD_PARTY_NOTICES.md).
+`Assets/Fonts` contains public Noto fonts and their original OFL texts. The font blobs are stored directly in Git so Cargo Git checkouts contain the actual bytes. See [third-party notices](THIRD_PARTY_NOTICES.md).

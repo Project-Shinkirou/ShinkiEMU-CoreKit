@@ -8,12 +8,11 @@ import re
 import stat
 import subprocess
 import sys
-import tomllib
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 import zipfile
 
-from stage_core import COMMIT, DIGEST, FIRST_PARTY, PLATFORMS, checked_source, digest
+from stage_core import COMMIT, DIGEST, PLATFORMS, canonical_version, checked_source, digest
 from stage_core import exact, fields, json_doc, plain, portable, repo_parts, require
 from verify_core_asset import verify_standalone
 
@@ -48,15 +47,6 @@ def public_release(repo, tag, commit):
     return release
 
 
-def owner(plugin_id):
-    if plugin_id in FIRST_PARTY:
-        return f"https://github.com/{ORG}/shinki-emu-{plugin_id.rsplit('.', 1)[1]}"
-    with Path(__file__).with_name("forks.toml").open("rb") as file:
-        matches = [fork["repo"] for fork in tomllib.load(file)["forks"] if fork["id"] == plugin_id]
-    require(len(matches) == 1, f"no owning repository for {plugin_id}")
-    return matches[0]
-
-
 def asset(root, record):
     fields(record, "name size sha256", "reviewed asset")
     name = portable(record["name"])
@@ -75,15 +65,17 @@ def validate(args):
     exact(COMMIT, manager["commit"], "Manager commit")
     repo = review["repo"]
     source_commit = exact(COMMIT, review["source_commit"], "core source commit")
-    checked_source(args.source.resolve(), repo, source_commit)
+    source = args.source.resolve()
+    checked_source(source, repo, source_commit)
+    attribution = source / args.attribution if args.attribution is not None else None
     identity, targets, packages = None, set(), {}
     uploads = {}
     for directory in args.artifacts:
         root = plain(directory.absolute())
         receipt = json_doc(root / "receipt.json")
         plugin_id, version, target = receipt["plugin_id"], receipt["version"], receipt["target"]
-        require(repo == owner(plugin_id) == receipt["repo"] and source_commit == receipt["commit"],
-                "artifact was not built by the reviewed owner and commit")
+        require(repo == receipt["repo"] and source_commit == receipt["commit"],
+                "artifact was not built by the reviewed repository and commit")
         require(target in PLATFORMS and target not in targets, f"invalid or duplicated standalone target {target}")
         targets.add(target)
         verify_standalone(root, plugin_id, target)
@@ -107,9 +99,13 @@ def validate(args):
         indexes = [entry for entry in archive.infolist() if entry.filename == "SOURCE.md"]
         require(len(indexes) == 1 and indexes[0].file_size > 0 and
                 not stat.S_ISLNK(indexes[0].external_attr >> 16), "redistribution.zip requires one SOURCE.md file")
-    plugin_id, version, _ = identity
+    plugin_id, version, fork = identity
+    product = fork is None
+    expected_version, expected_fork, _ = canonical_version(
+        source, repo, source_commit, plugin_id, version if product else None, attribution)
+    require((version, fork) == (expected_version, expected_fork),
+            "release identity does not match the tracked producer evidence")
     slug = plugin_id.lower().replace(".", "-").replace("_", "-")
-    product = plugin_id in FIRST_PARTY
     tag = exact(TAG, f"core-{slug}-{'v' if product else ''}{version}", "core release tag")
     return "/".join(repo_parts(repo)), tag, source_commit, manager, uploads, product and "-" in version.split("+", 1)[0]
 
@@ -117,7 +113,9 @@ def validate(args):
 def publish(plan):
     repo, tag, commit, manager, uploads, prerelease = plan
     public_release(MANAGER, manager["tag"], manager["commit"])
-    require(public_api(f"repos/{repo}")["private"] is False, "core source must be publicly available")
+    repository = public_api(f"repos/{repo}")
+    require(repository["private"] is False and repository["full_name"] == repo,
+            "core source must be public at the exact owning repository")
     require(public_api(f"repos/{repo}/commits/{commit}")["sha"] == commit, "core commit is not publicly available")
     release = gh_json(f"repos/{repo}/releases", body=("POST", {
         "tag_name": tag, "target_commitish": commit, "name": tag,
@@ -151,6 +149,7 @@ def main():
     parser.add_argument("--source", required=True, type=Path, help="clean owning repo checkout")
     parser.add_argument("--review", required=True, type=Path, help="maintainer-reviewed redistribution.json")
     parser.add_argument("--artifact", dest="artifacts", required=True, action="append", type=Path)
+    parser.add_argument("--attribution", type=Path, help="Git-tracked fork attribution JSON, relative to --source")
     parser.add_argument("--publish", action="store_true", help="mutate GitHub; otherwise validate local evidence only")
     args = parser.parse_args()
     try:

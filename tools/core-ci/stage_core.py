@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
 
 ABI = "shinki.emu.native.c.v3"
@@ -26,8 +27,8 @@ STANDALONE = {
     "x86_64-linux-android": ".so",
 }
 IOS = {"aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios"}
-SIGNED = {**dict.fromkeys(IOS, ".dylib"), "aarch64-unknown-linux-ohos": ".so",
-          "x86_64-unknown-linux-ohos": ".so"}
+OHOS = {"aarch64-unknown-linux-ohos", "x86_64-unknown-linux-ohos"}
+SIGNED = {**dict.fromkeys(IOS, ".dylib"), **dict.fromkeys(OHOS, ".so")}
 PLATFORMS = {
     "x86_64-pc-windows-msvc": "windows-x86_64",
     "x86_64-unknown-linux-gnu": "linux-x86_64",
@@ -50,9 +51,10 @@ OHOS_SYSTEM = frozenset("""
 COMMIT = r"[0-9a-f]{40}"
 DIGEST = r"[0-9a-f]{64}"
 REPO_PART = r"[A-Za-z0-9._-]{1,100}"
+PLUGIN_ID = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}"
+CARGO_PACKAGE = r"[A-Za-z0-9_][A-Za-z0-9_-]{0,127}"
 CORE_PREFIXES = ("shinki_emu_", "libshinki_emu_")
 PRODUCT_COMMIT = "source-commit.txt"
-FIRST_PARTY = {"shinki.emu.adv32", "shinki.emu.cmvs", "shinki.emu.lucifen", "shinki.emu.musica"}
 MAX_MANIFEST = 1024 * 1024
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXTRACTED = 2 * 1024 * 1024 * 1024
@@ -149,22 +151,59 @@ def checked_source(source, repo, commit):
             "checkout has tracked changes")
 
 
-def canonical_version(args, source):
-    if args.plugin_id in FIRST_PARTY:
-        require(args.attribution is None and args.version is not None, "product core requires --version alone")
-        require(args.repo == f"https://github.com/Project-Shinkirou/shinki-emu-{args.plugin_id.rsplit('.', 1)[1]}",
-                "first-party plugin does not match the designated repository")
-        n = r"(?:0|[1-9][0-9]*)"
-        pre = rf"(?:{n}|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
-        exact(rf"{n}\.{n}\.{n}(?:-{pre}(?:\.{pre})*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?",
-              args.version, "product SemVer")
-        require(len(args.version) <= 64 and args.version != "0.0.0-local", "expected a real product version")
-        return args.version, None
-    require(args.attribution is not None and args.version is None, "fork core requires --attribution alone")
-    attribution_path = args.attribution.absolute()
-    relative = attribution_path.relative_to(source).as_posix()
-    git(source, "ls-files", "--error-unmatch", "--", relative)
-    attribution = fields(json_doc(attribution_path), "adapter_branch release_sequence upstream_identity", "attribution")
+def tracked_bytes(source, path, commit):
+    relative = plain(path, file=True).relative_to(source).as_posix()
+    return subprocess.check_output(["git", "-C", str(source), "cat-file", "blob", f"{commit}:{relative}"])
+
+
+def product_owner(repo, plugin_id):
+    _, name = repo_parts(repo)
+    require(name.startswith("shinki-emu-") and
+            plugin_id == f"shinki.emu.{name.removeprefix('shinki-emu-')}",
+            "product plugin does not match the designated repository")
+
+
+def fork_owner(repo, plugin_id):
+    _, name = repo_parts(repo)
+    require(not name.startswith("shinki-emu-") and plugin_id == name,
+            "fork plugin does not match the designated repository")
+
+
+def product_spec(source, commit):
+    spec = tomllib.loads(tracked_bytes(source, source / ".shinki/core.toml", commit).decode("utf-8"))
+    fields(spec, "repo plugin_id ohos" if "ohos" in spec else "repo plugin_id", "producer specification")
+    portable(exact(PLUGIN_ID, spec["plugin_id"], "plugin ID"))
+    product_owner(spec["repo"], spec["plugin_id"])
+    return spec
+
+
+def ohos_spec(spec):
+    ohos = fields(spec.get("ohos"), "producer library_package targets", "OpenHarmony producer specification")
+    for name in ("producer", "library_package"):
+        exact(CARGO_PACKAGE, ohos[name], name)
+    targets = ohos["targets"]
+    require(type(targets) is dict and targets and targets.keys() <= OHOS,
+            "invalid OpenHarmony targets in producer specification")
+    for target, row in targets.items():
+        fields(row, "soname workflow", f"{target} row")
+        exact(r"lib[A-Za-z0-9_][A-Za-z0-9_.+-]{0,126}\.so", row["soname"], "OpenHarmony SONAME")
+        require(type(row["workflow"]) is bool, f"{target} workflow must be a boolean")
+    require(sum(row["workflow"] for row in targets.values()) <= 1,
+            "producer specification must designate at most one OpenHarmony workflow target")
+    return ohos
+
+
+def product_version(version):
+    n = r"(?:0|[1-9][0-9]*)"
+    pre = rf"(?:{n}|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
+    exact(rf"{n}\.{n}\.{n}(?:-{pre}(?:\.{pre})*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?",
+          version, "product SemVer")
+    require(len(version) <= 64 and version != "0.0.0-local", "expected a real product version")
+    return version
+
+
+def fork_version(repo, commit, attribution):
+    fields(attribution, "adapter_branch release_sequence upstream_identity", "attribution")
     upstream = fields(attribution["upstream_identity"], "repo ref_kind ref_name commit", "upstream identity")
     require(repo_parts(upstream["repo"])[0].lower() != "project-shinkirou", "upstream cannot be the adapter org")
     require(upstream["ref_kind"] in ("tag", "branch"), "invalid upstream ref kind")
@@ -180,12 +219,24 @@ def canonical_version(args, source):
             "release_sequence must come from the reviewed allocation")
     # Matches CoreIdentity::version; changing field order changes the public version.
     entries = (upstream["repo"], upstream["ref_kind"], upstream["ref_name"], upstream["commit"],
-               args.repo, branch, args.commit, str(sequence))
+               repo, branch, commit, str(sequence))
     identity_hash = hashlib.sha256(("\n".join(entries) + "\n").encode("ascii")).hexdigest()
     readable = re.sub(r"[^a-z0-9]", "-", upstream["ref_name"][:16].lower())
-    identity = {"upstream": upstream, "adapter": {"repo": args.repo, "branch": branch, "commit": args.commit},
+    identity = {"upstream": upstream, "adapter": {"repo": repo, "branch": branch, "commit": commit},
                 "release_sequence": sequence}
     return f"{upstream['ref_kind']}-{readable}-{identity_hash}", identity
+
+
+def canonical_version(source, repo, commit, plugin_id, version, attribution):
+    require((version is None) != (attribution is None), "supply exactly one of --version and --attribution")
+    if version is not None:
+        spec = product_spec(source, commit)
+        require((repo, plugin_id) == (spec["repo"], spec["plugin_id"]),
+                "product identity differs from the tracked producer specification")
+        return product_version(version), None, spec
+    fork_owner(repo, plugin_id)
+    version, identity = fork_version(repo, commit, decode_json(tracked_bytes(source, attribution, commit)))
+    return version, identity, None
 
 
 def package_name(package_id):
@@ -403,12 +454,19 @@ def sign_macos(path):
 
 def stage(args):
     source = args.source.absolute()
-    exact(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", args.plugin_id, "plugin ID")
+    exact(PLUGIN_ID, args.plugin_id, "plugin ID")
     portable(args.plugin_id)
     allowed = STANDALONE if args.mode == "standalone" else SIGNED
     require(args.target in allowed, f"{args.target} is not a {args.mode} target")
     checked_source(source, args.repo, args.commit)
-    version, identity = canonical_version(args, source)
+    attribution = args.attribution.absolute() if args.attribution is not None else None
+    version, identity, spec = canonical_version(source, args.repo, args.commit, args.plugin_id,
+                                                args.version, attribution)
+    if args.target in OHOS and spec is not None:
+        ohos = ohos_spec(spec)
+        require(args.target in ohos["targets"] and args.producer == ohos["producer"] and
+                (args.library_package or args.producer) == ohos["library_package"],
+                "OpenHarmony build differs from the tracked producer specification")
     report_path, report, library, native_reports = cargo_outputs(args, source, allowed[args.target])
     require(library.suffix.lower() == allowed[args.target] and library.name.lower().startswith(CORE_PREFIXES),
             f"invalid native core basename for {args.target}: {library.name}")

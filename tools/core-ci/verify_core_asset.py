@@ -8,9 +8,9 @@ import stat
 import sys
 import zipfile
 
-from stage_core import ABI, COMMIT, DIGEST, FIRST_PARTY, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
+from stage_core import ABI, COMMIT, DIGEST, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
 from stage_core import PRODUCT_COMMIT, SCHEMA, decode_json, digest, exact, fields, json_doc, plain, portable
-from stage_core import repo_parts, require
+from stage_core import fork_owner, fork_version, product_owner, product_version, repo_parts, require
 
 
 def manifest_records(data, plugin_id, origin, version=None):
@@ -33,14 +33,21 @@ def manifest_records(data, plugin_id, origin, version=None):
     commit = exact(COMMIT, origin["commit"], "origin commit")
     repo = origin["repo"]
     require(repo_parts(repo)[0] == "Project-Shinkirou", "origin repo is outside Project-Shinkirou")
-    if plugin_id in FIRST_PARTY:
-        require("identity" not in manifest and
-                records.get(PRODUCT_COMMIT) == hashlib.sha256(commit.encode("ascii")).hexdigest(),
-                "first-party manifest does not bind the checkout commit")
+    if "identity" not in manifest:
+        product_owner(repo, plugin_id)
+        product_version(manifest["version"])
+        require(records.get(PRODUCT_COMMIT) == hashlib.sha256(commit.encode("ascii")).hexdigest(),
+                "product manifest does not bind the checkout commit")
     else:
-        adapter = manifest["identity"]["adapter"]
-        require(adapter["repo"] == repo and adapter["commit"] == commit and PRODUCT_COMMIT not in records,
-                "adapter identity does not match the checkout")
+        fork_owner(repo, plugin_id)
+        identity = fields(manifest["identity"], "upstream adapter release_sequence", "fork identity")
+        adapter = fields(identity["adapter"], "repo branch commit", "adapter identity")
+        expected_version, expected_identity = fork_version(repo, commit, {
+            "adapter_branch": adapter["branch"], "release_sequence": identity["release_sequence"],
+            "upstream_identity": identity["upstream"],
+        })
+        require(identity == expected_identity and manifest["version"] == expected_version and
+                PRODUCT_COMMIT not in records, "fork manifest does not match the checkout identity")
     return records
 
 
