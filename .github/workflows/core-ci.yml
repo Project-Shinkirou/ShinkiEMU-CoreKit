@@ -108,7 +108,9 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-about --version 0.9.3 --locked --features cli --bin cargo-about
-          args=()
+          args=(--source . --corekit ../corekit --producer "$CORE_PRODUCER"
+                --plugin-id "$CORE_PLUGIN" --target "$CORE_TARGET" --mode "$CORE_MODE"
+                --cargo-messages ../core-build-input/cargo.jsonl --output ../core-build-input/closure.json)
           if [[ -n "$CORE_LIBRARY_PACKAGE" ]]; then
             args+=(--library-package "$CORE_LIBRARY_PACKAGE")
           fi
@@ -116,11 +118,7 @@ jobs:
             args+=(--about-config "$CORE_ABOUT_CONFIG")
           fi
           cargo run --manifest-path ../corekit/Cargo.toml --locked -p shinki-emu-core-closure \
-            --target host-tuple --target-dir "$RUNNER_TEMP/shinki-core-closure" -- \
-            --source . --corekit ../corekit --producer "$CORE_PRODUCER" \
-            --plugin-id "$CORE_PLUGIN" --target "$CORE_TARGET" --mode "$CORE_MODE" \
-            --cargo-messages ../core-build-input/cargo.jsonl --output ../core-build-input/closure.json \
-            "${args[@]}"
+            --target host-tuple --target-dir "$RUNNER_TEMP/shinki-core-closure" -- "${args[@]}"
       - name: Stage the exact reported library and target closure
         shell: bash
         run: |
