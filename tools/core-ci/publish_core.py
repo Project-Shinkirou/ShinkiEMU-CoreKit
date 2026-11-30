@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from stage_core import COMMIT, PLATFORMS, canonical_version, checked_source
-from stage_core import exact, fields, json_doc, plain, repo_parts, require
+from stage_core import exact, fields, json_doc, plain, product_version, repo_parts, require, tracked_bytes
 from verify_core_asset import verify_standalone
 
 ORG = "Project-Shinkirou"
@@ -47,18 +47,50 @@ def public_release(repo, tag, commit):
 def manager_tag():
     releases = public(f"repos/{MANAGER}/releases?per_page=100")
     tags = [r for r in releases if not r["draft"] and r["published_at"]
-            and re.fullmatch(r"manager-v[0-9][A-Za-z0-9.+-]{1,117}", r["tag_name"])]
+            and is_manager_release(r["tag_name"])]
     require(tags, "publish Manager before publishing any standalone core")
     return max(tags, key=lambda r: r["published_at"])["tag_name"]
 
+def is_manager_release(tag):
+    try:
+        product_version(tag.removeprefix("manager-v"))
+    except ValueError:
+        return False
+    return True
 
-def validate(args):
+
+def release_tag(source, commit, version, identity):
+    if identity is None:
+        return product_version(version)
+    upstream = identity["upstream"]
+    if upstream["ref_kind"] == "tag":
+        base = upstream["ref_name"].removeprefix("v")
+    else:
+        base = tracked_bytes(source, source / ".shinki/upstream-version.txt", commit).decode("ascii").strip()
+    n = r"(?:0|[1-9][0-9]*)"
+    exact(rf"{n}(?:\.{n}){{1,5}}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?",
+          base, "upstream version")
+    require("-shinki-" not in base, "upstream version must not contain a downstream revision")
+    return exact(TAG, f"{base}-shinki-{identity['release_sequence']}", "core release tag")
+
+
+def source_identity(args, version=None):
     owner, name = repo_parts(args.repo)
     require(owner == ORG, "release is outside Project-Shinkirou")
     commit = exact(COMMIT, args.commit, "core source commit")
     source = args.source.resolve()
     checked_source(source, args.repo, commit)
     attribution = source / args.attribution if args.attribution else None
+    if attribution is None:
+        version = args.tag if version is None else version
+    expected, identity, _ = canonical_version(source, args.repo, commit, args.plugin_id, version, attribution)
+    return f"{owner}/{name}", expected, identity, release_tag(source, commit, expected, identity)
+
+
+def validate(args):
+    commit = args.commit
+
+    require(args.tag and args.targets and args.artifacts, "--tag, --targets and --artifact are required")
     matrix = json.loads(args.targets)
     require(type(matrix) is list and matrix and len(matrix) == len(set(matrix)) and set(matrix) <= PLATFORMS.keys(),
             "expected a nonempty standalone target list without duplicates")
@@ -82,14 +114,11 @@ def validate(args):
     require(targets == set(matrix), f"missing target(s): {', '.join(sorted(set(matrix) - targets))}")
     version, fork = identity
     product = fork is None
-    expected_version, expected_fork, _ = canonical_version(
-        source, args.repo, commit, args.plugin_id, version if product else None, attribution)
+    repo, expected_version, expected_fork, tag = source_identity(args, version if product else None)
     require((version, fork) == (expected_version, expected_fork),
             "release identity does not match the tracked producer evidence")
-    slug = args.plugin_id.lower().replace(".", "-").replace("_", "-")
-    tag = exact(TAG, f"core-{slug}-{'v' if product else ''}{version}", "core release tag")
     require(tag == args.tag, f"tag must be {tag} for these exact build artifacts")
-    return f"{owner}/{name}", tag, commit, uploads, product and "-" in version.split("+", 1)[0]
+    return repo, tag, commit, uploads, product and "-" in version.split("+", 1)[0]
 
 
 def tag_commit(base, tag):
@@ -144,14 +173,19 @@ def main():
     parser.add_argument("--source", required=True, type=Path, help="clean owning repo checkout")
     parser.add_argument("--repo", required=True, help="owning repository HTTPS URL")
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--tag", required=True, help="existing core-* release tag")
+    parser.add_argument("--tag", help="existing release tag or product version with --print-tag")
     parser.add_argument("--plugin-id", required=True)
-    parser.add_argument("--targets", required=True, help="JSON array of exact standalone targets")
+    parser.add_argument("--targets", help="JSON array of exact standalone targets")
     parser.add_argument("--attribution", help="Git-tracked fork attribution JSON, relative to --source")
-    parser.add_argument("--artifact", dest="artifacts", required=True, action="append", type=Path)
+    parser.add_argument("--artifact", dest="artifacts", action="append", type=Path)
     parser.add_argument("--publish", action="store_true", help="publish CI output; otherwise validate local evidence only")
+    parser.add_argument("--print-tag", action="store_true", help="derive the tag from the tracked producer identity")
     args = parser.parse_args()
     try:
+        if args.print_tag:
+            require(not args.publish and (args.attribution or args.tag), "expected a version or fork attribution")
+            print(source_identity(args)[-1])
+            return
         plan = validate(args)
         if args.publish:
             publish(plan)
