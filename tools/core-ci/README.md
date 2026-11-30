@@ -123,15 +123,8 @@ After one migrated producer creates a real `cargo.jsonl` and `closure.json`, run
 
 ## Publishing an independent core
 
-After Manager is public, review the proposed producer revision, every standalone target, the actual licenses and corresponding source. Publish the materials separately in [ShinkiEMU-Sources](https://github.com/Project-Shinkirou/ShinkiEMU-Sources) under the same `core-*` tag. Its `manifest.json` must include:
+Review the producer revision, applicable licenses and standalone targets before tagging. Use the owning repository's source at that exact commit and keep the original notices in every binary package. For forks, use the reviewed Git-tracked attribution; never reuse a release sequence or push an upstream tag to start this workflow.
 
-- `tag`, `repo` (the owning core's HTTPS URL, without `.git`), and `source_commit` (the full producer SHA).
-- `manager`: the exact public Manager `tag` and `commit`.
-- `instructions`: an anonymously retrievable HTTPS URL for exact corresponding-source and relinking instructions.
-- `targets`: object mapping each expected standalone Rust target to the anonymously retrievable HTTPS corresponding-source URL.
-
-Exclude restricted SDKs, proprietary game assets, private grants and signing material. Before tagging a fork, retain the reviewed Git-tracked attribution used for its release identity. Never reuse an old release sequence or push an upstream tag to start this workflow.
-
-Push the canonical tag named by the verified package identity: `core-<slug>-v<semver>` for a product core and `core-<slug>-<version>` for a fork. The tag must point to a commit on the owning repo's default branch. Its CI builds and verifies the native ZIPs, then calls CoreKit's `core-publish.yml` at an exact commit. The publish job verifies the complete standalone target set, the actual tag and producer SHA, the published Manager and the source manifest. It uploads only binary ZIPs to a draft and makes it public only after GitHub confirms their SHA-256. Signed composition inputs are not standalone release assets.
+Push `core-<slug>-v<semver>` for a product core or `core-<slug>-<version>` for a fork. The tag must name a commit on the owner's default branch. Its CI builds and verifies the native ZIPs, then calls CoreKit's `core-publish.yml` at an exact commit. The publish job requires a public Manager release, validates the complete standalone target set and confirms the actual tag and producer SHA. It uploads only binary ZIPs to the draft and makes it public after GitHub confirms their SHA-256. Signed composition inputs are not standalone release assets.
 
 For local validation without publication, run `publish_core.py --help` for the tag, target list and exact staged artifact arguments. After publication, use the normal metadata review to add the verified owner-repo asset URLs and hashes to the Manager catalog.

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 import zipfile
 
@@ -16,7 +16,6 @@ from verify_core_asset import verify_standalone
 
 ORG = "Project-Shinkirou"
 MANAGER = f"{ORG}/ShinkiEMU"
-SOURCE_BASE = f"https://github.com/{ORG}/ShinkiEMU-Sources/releases/download"
 TAG = r"[a-zA-Z0-9._+-]{1,128}"
 
 
@@ -45,35 +44,12 @@ def public_release(repo, tag, commit):
     return release
 
 
-def https(value):
-    url = urlsplit(value)
-    require(url.scheme == "https" and url.hostname and not url.username and not url.password
-            and not url.fragment and re.fullmatch(r"[\x21-\x7e]+", value)
-            and not any(c in value for c in "<>()\\"), "expected an anonymous HTTPS URL")
-    return value
-
-
-def check_sources(repo, tag, commit, targets):
-    manifest = f"{SOURCE_BASE}/{quote(tag, safe='')}/manifest.json"
-    with urlopen(manifest, timeout=30) as response:
-        https(response.url)
-        raw = response.read(65537)
-    require(len(raw) <= 65536, "corresponding-source manifest exceeds 64 KiB")
-    review = json.loads(raw)
-    require((review["tag"], review["repo"], review["source_commit"]) == (tag, repo, commit),
-            "corresponding-source manifest describes a different producer tag")
-    require(type(review["targets"]) is dict and set(review["targets"]) == targets,
-            "public source manifest does not cover every production target")
-    manager = fields(review["manager"], "tag commit", "Manager release")
-    exact(r"manager-v[0-9][A-Za-z0-9.+-]{1,117}", manager["tag"], "Manager release tag")
-    exact(COMMIT, manager["commit"], "Manager commit")
-    public_release(MANAGER, manager["tag"], manager["commit"])
-    instructions = https(review["instructions"])
-    for url in {instructions, *(https(url) for url in review["targets"].values())}:
-        with urlopen(Request(url, method="HEAD"), timeout=30) as response:
-            require(response.status == 200, "corresponding source is not publicly downloadable")
-            https(response.url)
-    return manifest, instructions, manager
+def manager_tag():
+    releases = public(f"repos/{MANAGER}/releases?per_page=100")
+    tags = [r for r in releases if not r["draft"] and r["published_at"]
+            and re.fullmatch(r"manager-v[0-9][A-Za-z0-9.+-]{1,117}", r["tag_name"])]
+    require(tags, "publish Manager before publishing any standalone core")
+    return max(tags, key=lambda r: r["published_at"])["tag_name"]
 
 
 def validate(args):
@@ -113,7 +89,7 @@ def validate(args):
     slug = args.plugin_id.lower().replace(".", "-").replace("_", "-")
     tag = exact(TAG, f"core-{slug}-{'v' if product else ''}{version}", "core release tag")
     require(tag == args.tag, f"tag must be {tag} for these exact build artifacts")
-    return f"{owner}/{name}", tag, commit, uploads, product and "-" in version.split("+", 1)[0], targets
+    return f"{owner}/{name}", tag, commit, uploads, product and "-" in version.split("+", 1)[0]
 
 
 def tag_commit(base, tag):
@@ -125,16 +101,16 @@ def tag_commit(base, tag):
     return obj["sha"]
 
 
-def publish(plan, links):
-    repo, tag, commit, uploads, prerelease, _ = plan
-    manifest, instructions, manager = links
+def publish(plan):
+    repo, tag, commit, uploads, prerelease = plan
+    manager = manager_tag()
     base = f"repos/{repo}"
     require(tag_commit(base, tag) == commit, "release tag changed or does not identify the built commit")
     repository = public(base)
     require(repository["private"] is False and repository["full_name"] == repo,
             "core source must be public at the exact owning repository")
-    notes = (f"Producer commit: `{commit}`. Requires published Manager {manager['tag']}.\n\n"
-             f"[Corresponding source and relinking instructions]({instructions}) · [Source manifest]({manifest}).")
+    notes = (f"Producer: [`{commit}`](https://github.com/{repo}/tree/{commit}). "
+             f"Manager: [{manager}](https://github.com/{MANAGER}/releases/tag/{quote(manager, safe='')}).")
     pages = json.loads(gh("api", "--paginate", "--slurp", f"{base}/releases?per_page=100"))
     existing = [row for page in pages for row in page if row["tag_name"] == tag]
     require(len(existing) <= 1 and all(r["draft"] and r["target_commitish"] == commit for r in existing),
@@ -178,7 +154,7 @@ def main():
     try:
         plan = validate(args)
         if args.publish:
-            publish(plan, check_sources(args.repo, plan[1], plan[2], plan[-1]))
+            publish(plan)
         print(f"{plan[0]} {plan[1]} {'published' if args.publish else 'local evidence verified'}")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"publish_core: {exc}\n")
