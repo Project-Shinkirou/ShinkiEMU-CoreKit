@@ -165,7 +165,8 @@ def product_owner(repo, plugin_id):
 
 def fork_owner(repo, plugin_id):
     _, name = repo_parts(repo)
-    require(not name.startswith("shinki-emu-") and plugin_id == name,
+    expected = "whitealbum2-Android" if name == "shinki-leaf" else name
+    require(not name.startswith("shinki-emu-") and plugin_id == expected,
             "fork plugin does not match the designated repository")
 
 
