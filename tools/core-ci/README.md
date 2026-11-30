@@ -123,25 +123,15 @@ After one migrated producer creates a real `cargo.jsonl` and `closure.json`, run
 
 ## Publishing an independent core
 
-After the split Manager release is public, prepare `redistribution.zip` with a root `SOURCE.md`, all applicable source or relink materials, and the original notices. Keep private grants and signing credentials out of the archive. Review the actual archives and keep a local `redistribution.json` with:
+After Manager is public, review the proposed producer revision, every standalone target, the actual licenses and corresponding source. Publish the materials separately in [ShinkiEMU-Sources](https://github.com/Project-Shinkirou/ShinkiEMU-Sources) under the same `core-*` tag. Its `manifest.json` must include:
 
-- `manager`: exact public Manager `tag` and `commit`.
-- `repo` and `source_commit`: the owning core repository URL and exact producer SHA.
-- `packages`: a map from each selected platform ZIP name to its reviewed SHA-256.
-- `archive`: `{name, size, sha256}` for `redistribution.zip`.
-- `attachments`: additional `{name, size, sha256}` records for any `redistribution-*.zip`; otherwise `[]`.
+- `tag`, `repo` (the owning core's HTTPS URL, without `.git`), and `source_commit` (the full producer SHA).
+- `manager`: the exact public Manager `tag` and `commit`.
+- `instructions`: an anonymously retrievable HTTPS URL for exact corresponding-source and relinking instructions.
+- `targets`: object mapping each expected standalone Rust target to the anonymously retrievable HTTPS corresponding-source URL.
 
-From a clean checkout of the owning producer, verify local evidence before publication:
+Exclude restricted SDKs, proprietary game assets, private grants and signing material. Before tagging a fork, retain the reviewed Git-tracked attribution used for its release identity. Never reuse an old release sequence or push an upstream tag to start this workflow.
 
-```sh
-python -B /path/to/CoreKit/tools/core-ci/publish_core.py \
-  --source . --review /path/to/redistribution.json \
-  --artifact /path/to/windows --artifact /path/to/linux
-```
+Push the canonical tag named by the verified package identity: `core-<slug>-v<semver>` for a product core and `core-<slug>-<version>` for a fork. The tag must point to a commit on the owning repo's default branch. Its CI builds and verifies the native ZIPs, then calls CoreKit's `core-publish.yml` at an exact commit. The publish job verifies the complete standalone target set, the actual tag and producer SHA, the published Manager and the source manifest. It uploads only binary ZIPs to a draft and makes it public only after GitHub confirms their SHA-256. Signed composition inputs are not standalone release assets.
 
-For a fork, also pass `--attribution PATH` relative to `--source`. Use the
-same Git-tracked attribution used to stage the packages. For a product, the
-identity is read from the exact checkout's `.shinki/core.toml`; no extra flag is
-needed. Publication verifies the release identity against that producer evidence.
-
-Pass `--publish` only after review. It checks the Manager release and exact core source anonymously, creates a draft in the owning repo, compares all uploaded archive hashes, reserves a new tag at the exact producer commit, and promotes the draft. Existing tags are not overwritten. The command does not edit the Manager catalog; add its verified public URLs and byte digests to the catalog through the normal metadata review.
+For local validation without publication, run `publish_core.py --help` for the tag, target list and exact staged artifact arguments. After publication, use the normal metadata review to add the verified owner-repo asset URLs and hashes to the Manager catalog.
