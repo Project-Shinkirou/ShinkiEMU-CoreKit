@@ -71,7 +71,14 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           args=()
-          for receipt in staged/*/receipt.json; do args+=(--artifact "${receipt%/*}"); done
+          for receipt in staged/receipt.json staged/*/receipt.json; do
+            [[ -f "$receipt" ]] || continue
+            args+=(--artifact "${receipt%/*}")
+          done
+          if (( ${#args[@]} == 0 )); then
+            echo '::error::No downloaded core artifact receipts found'
+            exit 1
+          fi
           if [[ -n "$CORE_ATTRIBUTION" ]]; then args+=(--attribution "$CORE_ATTRIBUTION"); fi
           python3 -B corekit/tools/core-ci/publish_core.py --source producer \
             --repo "$CORE_REPO" --commit "$(git -C producer rev-parse HEAD)" --tag "$GITHUB_REF_NAME" \
