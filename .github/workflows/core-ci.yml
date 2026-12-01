@@ -45,6 +45,10 @@ on:
         description: Allow this run to upload the reviewed artifact on a public repository
         type: boolean
         default: false
+      timeout-minutes:
+        description: Per-target build and staging deadline for slow clean builds
+        type: number
+        default: 180
 
 permissions:
   contents: read
@@ -52,7 +56,7 @@ permissions:
 jobs:
   core:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 180
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       COREKIT_REV: ${{ inputs.corekit-rev }}
       CORE_REPO: https://github.com/${{ github.repository }}
