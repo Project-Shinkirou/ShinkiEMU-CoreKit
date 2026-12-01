@@ -92,7 +92,9 @@ pub(crate) fn collect(build: &Build, target: &str, signed_input: bool, ios: bool
     }
     let search: Vec<_> = search.into_iter().collect();
     for root in roots {
-        for (source, dest) in binary::closure(&root, &search, target)? {
+        // A macOS bundle can be opened explicitly, but not linked as a dylib.
+        let allow_bundle = root != build.library && packaged_libraries.contains(&root);
+        for (source, dest) in binary::closure(&root, &search, target, allow_bundle)? {
             if source == build.library || target.contains("apple") && packaged_libraries.contains(&source) {
                 continue;
             }

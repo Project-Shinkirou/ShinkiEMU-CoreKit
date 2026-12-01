@@ -135,7 +135,7 @@ pub(crate) fn target_slice(bytes: &[u8], architecture: object::Architecture) -> 
     }
 }
 
-pub(crate) fn dependencies(path: &Path, target: &str) -> Result<BTreeSet<String>> {
+fn dependencies(path: &Path, target: &str, allow_macho_bundle: bool) -> Result<BTreeSet<String>> {
     crate::package::plain(path)?;
     let bytes = fs::read(path)?;
     let ohos = OhosTarget::from_rust_target(target);
@@ -155,9 +155,13 @@ pub(crate) fn dependencies(path: &Path, target: &str) -> Result<BTreeSet<String>
     } else {
         matches!(file, object::File::Elf64(_))
     };
+    let loadable_bundle = allow_macho_bundle
+        && target.ends_with("-apple-darwin")
+        && matches!(&file, object::File::MachO64(f)
+            if f.macho_header().filetype(f.endian()) == object::macho::MH_BUNDLE);
     if !expected
         || object::Object::architecture(&file) != arch
-        || object::Object::kind(&file) != object::ObjectKind::Dynamic
+        || (object::Object::kind(&file) != object::ObjectKind::Dynamic && !loadable_bundle)
     {
         bail!("{} is not a {target} shared library", path.display());
     }
@@ -379,7 +383,12 @@ pub(crate) fn runtime_source(path: &Path, directory: &Path, target: &str) -> Res
 }
 
 /// Resolve exclusively against explicitly distributable trees, never PATH/System32.
-pub fn closure(library: &Path, search: &[PathBuf], target: &str) -> Result<Vec<(PathBuf, String)>> {
+pub(crate) fn closure(
+    library: &Path,
+    search: &[PathBuf],
+    target: &str,
+    allow_root_bundle: bool,
+) -> Result<Vec<(PathBuf, String)>> {
     let windows = target.contains("windows");
     let key = |name: &str| {
         if windows {
@@ -399,7 +408,7 @@ pub fn closure(library: &Path, search: &[PathBuf], target: &str) -> Result<Vec<(
         if !visited.insert(path.clone()) {
             continue;
         }
-        for dep in dependencies(&path, target)? {
+        for dep in dependencies(&path, target, allow_root_bundle && path == library)? {
             if system(&dep, target) {
                 continue;
             }
@@ -454,4 +463,66 @@ pub fn closure(library: &Path, search: &[PathBuf], target: &str) -> Result<Vec<(
         }
     }
     Ok(found.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object::macho::{
+        CPU_TYPE_ARM64, CPU_TYPE_X86_64, CpuType, FileType, LC_LOAD_DYLIB, MH_BUNDLE, MH_DYLIB,
+        MH_MAGIC_64,
+    };
+
+    fn macho_image(cpu: CpuType, filetype: FileType, dependency: Option<&str>) -> Vec<u8> {
+        let command_size = dependency.map_or(0, |name| (24 + name.len() + 1).next_multiple_of(8));
+        let mut image = [
+            MH_MAGIC_64,
+            cpu.0,
+            0,
+            filetype.0,
+            u32::from(dependency.is_some()),
+            command_size as u32,
+            0,
+            0,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+        if let Some(name) = dependency {
+            image.extend(
+                [LC_LOAD_DYLIB.0, command_size as u32, 24, 0, 0, 0]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes),
+            );
+            image.extend_from_slice(name.as_bytes());
+            image.resize(32 + command_size, 0);
+        }
+        image
+    }
+
+    #[test]
+    fn macos_bundle_is_a_loadable_resource_but_not_a_linked_library() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let resource = dir.path().join("display.so");
+        let runtime = dir.path().join("librenpython.dylib");
+        let search = [dir.path().to_owned()];
+        let target = "x86_64-apple-darwin";
+        fs::write(
+            &resource,
+            macho_image(CPU_TYPE_X86_64, MH_BUNDLE, Some("@rpath/librenpython.dylib")),
+        )?;
+        fs::write(&runtime, macho_image(CPU_TYPE_X86_64, MH_DYLIB, None))?;
+        assert_eq!(
+            closure(&resource, &search, target, true)?,
+            [(runtime.clone(), "librenpython.dylib".into())],
+        );
+        assert!(closure(&resource, &search, target, false).is_err());
+
+        fs::write(&runtime, macho_image(CPU_TYPE_X86_64, MH_BUNDLE, None))?;
+        assert!(closure(&resource, &search, target, true).is_err());
+        fs::write(&resource, macho_image(CPU_TYPE_ARM64, MH_BUNDLE, None))?;
+        assert!(closure(&resource, &search, target, true).is_err());
+        assert!(closure(&resource, &search, "aarch64-apple-darwin", true)?.is_empty());
+        Ok(())
+    }
 }
