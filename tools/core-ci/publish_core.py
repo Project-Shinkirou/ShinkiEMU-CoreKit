@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import subprocess
 from urllib.parse import quote
-from urllib.request import Request, urlopen
 import zipfile
 
 from stage_core import COMMIT, PLATFORMS, canonical_version, checked_source
@@ -26,24 +25,23 @@ def github(path, *, body=None, method="POST"):
     return json.loads(gh("api", path, *options, body=body))
 
 
-def public(path, limit=2 * 1024 * 1024):
-    request = Request(f"https://api.github.com/{path}", headers={"Accept": "application/vnd.github+json"})
-    with urlopen(request, timeout=30) as response:
-        data = response.read(limit + 1)
-    require(len(data) <= limit, "GitHub response exceeds bound")
-    return json.loads(data)
+def require_public_repo(repo):
+    repository = github(f"repos/{repo}")
+    require(repository["private"] is False and repository["visibility"] == "public"
+            and repository["full_name"] == repo, f"{repo} must be the exact public source repository")
 
 
 def public_release(repo, tag, commit):
     name = quote(tag, safe="")
-    release = public(f"repos/{repo}/releases/tags/{name}")
+    release = github(f"repos/{repo}/releases/tags/{name}")
     require(release["draft"] is False and release["published_at"], f"{repo}/{tag} is not public")
-    require(public(f"repos/{repo}/commits/{name}")["sha"] == commit, f"{repo}/{tag} uses a different commit")
+    require(tag_commit(f"repos/{repo}", tag) == commit, f"{repo}/{tag} uses a different commit")
     return release
 
 
 def manager_tag():
-    releases = public(f"repos/{MANAGER}/releases?per_page=100")
+    require_public_repo(MANAGER)
+    releases = github(f"repos/{MANAGER}/releases?per_page=100")
     tags = [r for r in releases if not r["draft"] and r["published_at"]
             and is_manager_release(r)]
     require(tags, "publish Manager before publishing any standalone core")
@@ -116,9 +114,7 @@ def publish(plan):
     manager = manager_tag()
     base = f"repos/{repo}"
     require(tag_commit(base, tag) == commit, "release tag changed or does not identify the built commit")
-    repository = public(base)
-    require(repository["private"] is False and repository["full_name"] == repo,
-            "core source must be public at the exact owning repository")
+    require_public_repo(repo)
     notes = (f"Producer: [`{commit}`](https://github.com/{repo}/tree/{commit}). "
              f"Manager: [{manager}](https://github.com/{MANAGER}/releases/tag/{quote(manager, safe='')}).")
     pages = json.loads(gh("api", "--paginate", "--slurp", f"{base}/releases?per_page=100"))
