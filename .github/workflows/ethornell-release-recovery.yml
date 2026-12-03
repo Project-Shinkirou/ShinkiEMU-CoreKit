@@ -3,8 +3,8 @@ name: Recover Ethornell core release packages
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing ShinkiEMU release tag on shinki
+      source:
+        description: Existing ShinkiEMU release tag or full candidate commit on shinki
         type: string
         required: true
 
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: core-release-recovery-${{ inputs.tag }}
+  group: core-release-recovery-${{ inputs.source }}
   cancel-in-progress: false
 
 jobs:
@@ -28,15 +28,19 @@ jobs:
           ref: shinki
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the existing release tag
+      - name: Resolve the approved source
         id: source
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-shinki-[1-9][0-9]*$ ]]
-          commit=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
+          if [[ "$RELEASE_SOURCE" =~ ^[0-9a-f]{40}$ ]]; then
+            commit=$(git rev-parse "$RELEASE_SOURCE^{commit}")
+          else
+            [[ "$RELEASE_SOURCE" =~ ^[0-9]+\.[0-9]+\.[0-9]+-shinki-[1-9][0-9]*$ ]]
+            commit=$(git rev-parse "refs/tags/$RELEASE_SOURCE^{commit}")
+          fi
           git merge-base --is-ancestor "$commit" refs/remotes/origin/shinki
           git cat-file -e "$commit:.shinki/release-attribution.json"
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
@@ -78,7 +82,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5.6.0
         with:
           python-version: '3.11'
-      - name: Build the tagged source
+      - name: Build the approved source
         working-directory: producer
         shell: bash
         run: python .shinki/core-ci.py --target "$CORE_TARGET" --mode standalone --out "$GITHUB_WORKSPACE/core-build-input"
