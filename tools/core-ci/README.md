@@ -12,6 +12,12 @@ This contract builds and packages one core from its own Git checkout. The reusab
 
 The fork calls `.github/workflows/core-ci.yml` from this repository at a reviewed full SHA and passes the same SHA as `corekit-rev` for its tools checkout. Add a matrix row only when its native setup, tests, and resolved closure are implemented. For iOS use native macOS/Xcode; OHOS tooling remains local to an SDK-equipped producer. The staging CLI also runs locally with Python 3.11+.
 
+### Self-describing core packages
+
+Track `.shinki/runtime.json` to emit `shinki.emu.core_package.v2` for both standalone ZIPs and signed composition inputs. The producer file contains `display_name`, `android_context`, and `implementations`. Each implementation contains the exact ABI `plugin_id` and the stable `family_id`; sort by `plugin_id` and list only selectable implementations, not the container ID unless it is itself selectable. The packer inserts the actual Rust target from the build. `android_context` accepts `required` or `optional` for all Android builds, or an object keyed by Android target triple; other targets emit `optional`.
+
+The publisher compares every staged descriptor to the tracked file at the tagged commit. Producers must also verify the declared implementations against the built adapter's native descriptor and selection callbacks. Producers without a tracked runtime file continue to emit v1. Do not replace a published v1 asset with a v2 package under the same tag.
+
 ### First-party OpenHarmony inputs
 
 `build_first_party_ohos.py` builds one row from the owning repository, resolves

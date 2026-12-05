@@ -8,16 +8,22 @@ import stat
 import sys
 import zipfile
 
+from core_runtime import SCHEMA_V2, validate_runtime
 from stage_core import ABI, COMMIT, DIGEST, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
 from stage_core import PRODUCT_COMMIT, SCHEMA, decode_json, digest, exact, fields, json_doc, plain, portable
 from stage_core import fork_owner, fork_version, product_owner, product_version, repo_parts, require
+from stage_core import SIGNED, STANDALONE
 
 
 def manifest_records(data, plugin_id, origin, version=None):
     require(len(data) <= MAX_MANIFEST, "core manifest exceeds package bounds")
     manifest = decode_json(data)
-    require(manifest["schema"] == SCHEMA and manifest["abi"] == ABI and manifest["plugin_id"] == plugin_id and
+    require(manifest["schema"] in (SCHEMA, SCHEMA_V2) and manifest["abi"] == ABI and manifest["plugin_id"] == plugin_id and
             (version is None or manifest["version"] == version), "manifest does not match the build identity")
+    if manifest["schema"] == SCHEMA_V2:
+        validate_runtime(manifest["runtime"], origin["target"], STANDALONE.keys() | SIGNED.keys())
+    else:
+        require("runtime" not in manifest, "v1 manifest contains a runtime descriptor")
     library = portable(manifest["library"])
     require("/" not in library, "manifest native library is not a basename")
     records = {}

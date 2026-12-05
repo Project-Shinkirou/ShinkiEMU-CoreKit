@@ -1,0 +1,18 @@
+{
+  "valid": [
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp"}]},
+    {"display_name":"Multi エンジン","target":"aarch64-linux-android","android_context":"required","implementations":[{"plugin_id":"Demo.A","family_id":"fvp"},{"plugin_id":"demo.z","family_id":"future-family"}]},
+    {"display_name":"Bundle","target":"aarch64-apple-ios-sim","android_context":"optional","implementations":[{"plugin_id":"demo.ios","family_id":"fvp"}]}
+  ],
+  "invalid": [
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"required","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp"}]},
+    {"display_name":"Demo","target":"x86_64-linux-gnu","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp"}]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"CON.plugin","family_id":"fvp"}]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"FVP"}]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp"},{"plugin_id":"demo.fvp","family_id":"cmvs"}]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.z","family_id":"fvp"},{"plugin_id":"demo.a","family_id":"cmvs"}]},
+    {"display_name":"\u0085","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp"}]},
+    {"display_name":"Demo","target":"x86_64-pc-windows-msvc","android_context":"optional","implementations":[{"plugin_id":"demo.fvp","family_id":"fvp","extra":true}]}
+  ]
+}

@@ -8,8 +8,10 @@ import subprocess
 from urllib.parse import quote
 import zipfile
 
+from core_runtime import SCHEMA_V2
 from stage_core import COMMIT, PLATFORMS, canonical_version, checked_source
 from stage_core import exact, json_doc, plain, product_version, repo_parts, require
+from stage_core import SCHEMA, tracked_runtime
 from verify_core_asset import verify_standalone
 
 ORG = "Project-Shinkirou"
@@ -84,6 +86,10 @@ def validate(args):
         targets.add(target)
         verify_standalone(root, plugin_id, target)
         manifest = json_doc(root / "core.json")
+        expected_runtime = tracked_runtime(source, commit, target)
+        expected_schema = SCHEMA if expected_runtime is None else SCHEMA_V2
+        require(manifest["schema"] == expected_schema and manifest.get("runtime") == expected_runtime,
+                "artifact runtime descriptor differs from the exact tagged producer")
         current = version, manifest.get("identity")
         identity = identity or current
         require(identity == current, "selected targets have different release identities")
