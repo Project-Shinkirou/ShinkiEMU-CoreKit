@@ -16,6 +16,8 @@ import tempfile
 import tomllib
 import zipfile
 
+from core_runtime import SCHEMA_V2, validate_runtime
+
 ABI = "shinki.emu.native.c.v3"
 SCHEMA = "shinki.emu.core_package.v1"
 STANDALONE = {
@@ -154,6 +156,32 @@ def checked_source(source, repo, commit):
 def tracked_bytes(source, path, commit):
     relative = plain(path, file=True).relative_to(source).as_posix()
     return subprocess.check_output(["git", "-C", str(source), "cat-file", "blob", f"{commit}:{relative}"])
+
+
+def tracked_runtime(source, commit, target):
+    relative = ".shinki/runtime.json"
+    mode = git(source, "ls-tree", commit, "--", relative)
+    if not mode:
+        return None
+    require(mode.startswith("100644 blob ") or mode.startswith("100755 blob "),
+            "runtime descriptor must be a tracked regular file")
+    raw = tracked_bytes(source, source / relative, commit)
+    require(len(raw) <= MAX_MANIFEST, "runtime descriptor exceeds manifest bounds")
+    spec = fields(decode_json(raw), "display_name android_context implementations", "runtime source")
+    context = spec["android_context"]
+    if isinstance(context, dict):
+        for row, value in context.items():
+            require(row in STANDALONE and row.endswith("-android") and
+                    value in ("optional", "required"), "invalid target-specific Android context")
+        if target.endswith("-android"):
+            require(target in context, "runtime source does not declare context for this Android target")
+        context = context.get(target, "optional")
+    else:
+        require(context in ("optional", "required"), "invalid Android context requirement")
+        if not target.endswith("-android"):
+            context = "optional"
+    return validate_runtime({**spec, "target": target, "android_context": context},
+                            target, STANDALONE.keys() | SIGNED.keys())
 
 
 def product_owner(repo, plugin_id):
@@ -460,6 +488,7 @@ def stage(args):
     allowed = STANDALONE if args.mode == "standalone" else SIGNED
     require(args.target in allowed, f"{args.target} is not a {args.mode} target")
     checked_source(source, args.repo, args.commit)
+    runtime = tracked_runtime(source, args.commit, args.target)
     attribution = args.attribution.absolute() if args.attribution is not None else None
     version, identity, spec = canonical_version(source, args.repo, args.commit, args.plugin_id,
                                                 args.version, attribution)
@@ -504,6 +533,8 @@ def stage(args):
                     "version": version, "abi": ABI, "files": sorted(files, key=lambda file: file["path"])}
         if identity is not None:
             manifest["identity"] = identity
+        if runtime is not None:
+            manifest.update(schema=SCHEMA_V2, runtime=runtime)
         manifest_bytes = json_bytes(manifest)
         require(len(manifest_bytes) <= MAX_MANIFEST and len(files) + 1 <= MAX_ENTRIES, "manifest exceeds package bounds")
         (directory / "core.json").write_bytes(manifest_bytes)
