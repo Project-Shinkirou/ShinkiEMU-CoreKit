@@ -102,6 +102,27 @@ impl SceneOutput {
         matches!(self.inner, Output::Hosted { .. })
     }
 
+    pub fn supports_asset_filter(&self) -> bool {
+        matches!(&self.inner, Output::Hosted { target, .. } if target.supports_asset_filter())
+    }
+
+    /// Registers a filtered texture when the hosted transport accepts it.
+    pub fn register_filtered_asset(
+        &self,
+        resource: &str,
+        extent: Extent,
+        pixels: &OwnedPixelBuffer,
+        target: Extent,
+        flags: u32,
+    ) -> Result<bool, SessionError> {
+        match &self.inner {
+            Output::Hosted { target: client, .. } => {
+                client.register_filtered_asset(resource, extent, pixels, target, flags)
+            }
+            Output::Offscreen { .. } => Ok(false),
+        }
+    }
+
     pub fn validate_raster(&self, raster: Extent) -> Result<(), SessionError> {
         match &self.inner {
             Output::Hosted { .. } => {

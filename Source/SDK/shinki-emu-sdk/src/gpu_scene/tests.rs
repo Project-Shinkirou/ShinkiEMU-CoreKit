@@ -208,6 +208,213 @@ fn supplied_host(request: &OpenRequestGpuV1) -> GpuSceneHost {
         .unwrap()
 }
 
+unsafe extern "C" fn asset_raster_stub(
+    _: *mut c_void,
+    _: u64,
+    _: *const GpuRasterFrameV2,
+    _: *mut Error,
+) -> Status {
+    UNSUPPORTED
+}
+
+unsafe extern "C" fn register_asset(
+    _: *mut c_void,
+    target: u64,
+    raw: *const GpuAssetScaleRequestV3,
+    _: *mut Error,
+) -> Status {
+    let asset = match unsafe { decode_asset_scale(&*raw) } {
+        Ok(asset) => asset,
+        Err(status) => return status,
+    };
+    if target != 17
+        || asset.target != LOGICAL
+        || asset.source != RASTER
+        || asset.pixels.as_slice() != CHECKPOINT
+    {
+        return INVALID_ARGUMENT;
+    }
+    match asset.resource.as_str() {
+        "stage" if asset.flags == GPU_ASSET_FILTER_OPAQUE => OK,
+        "native" if asset.flags == 0 => UNSUPPORTED,
+        _ => CORE_ERROR,
+    }
+}
+
+#[test]
+fn asset_filter_negotiates_v1_v2_and_v3_tables() {
+    use std::mem::size_of;
+
+    let probe = Mutex::new(HostProbe::default());
+    let v1 = GpuSceneServiceV1 {
+        version: GPU_SCENE_VERSION,
+        size: size_of::<GpuSceneServiceV1>() as u32,
+        context: ptr::from_ref(&probe).cast_mut().cast(),
+        create: Some(create),
+        submit: Some(submit),
+        capture: Some(capture),
+        destroy: Some(destroy),
+    };
+    let v2 = GpuSceneServiceV2 {
+        base: GpuSceneServiceV1 {
+            size: size_of::<GpuSceneServiceV2>() as u32,
+            ..v1
+        },
+        present_raster: Some(asset_raster_stub),
+    };
+    let mut v3 = GpuSceneServiceV3 {
+        base: v2,
+        register_filtered_asset: Some(register_asset),
+    };
+    v3.base.base.size = size_of::<GpuSceneServiceV3>() as u32;
+    let v3_without_callback = GpuSceneServiceV3 {
+        register_filtered_asset: None,
+        ..v3
+    };
+    let mut base = open_prefix();
+    base.header = Header::of::<OpenRequestGpuV1>();
+    let mut request = OpenRequestGpuV1 {
+        text: OpenRequestTextV1 {
+            base,
+            text_async: ptr::null(),
+        },
+        gpu_scene: &v1,
+    };
+    let texture = TextureFrame::from_vec(RASTER.width, RASTER.height, CHECKPOINT.to_vec()).unwrap();
+    for (table, raster, filter) in [
+        (ptr::from_ref(&v1), false, false),
+        (ptr::from_ref(&v2).cast(), true, false),
+        (ptr::from_ref(&v3_without_callback).cast(), true, false),
+        (ptr::from_ref(&v3).cast(), true, true),
+    ] {
+        request.gpu_scene = table;
+        let host = supplied_host(&request);
+        assert_eq!(host.present_raster.is_some(), raster);
+        let output = SceneOutput::try_hosted(Some(host), SceneRequirements::Sprites)
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.supports_asset_filter(), filter);
+        assert_eq!(
+            output
+                .register_filtered_asset(
+                    "stage",
+                    RASTER,
+                    &texture.rgba8,
+                    LOGICAL,
+                    GPU_ASSET_FILTER_OPAQUE
+                )
+                .unwrap(),
+            filter
+        );
+        assert!(
+            !output
+                .register_filtered_asset("native", RASTER, &texture.rgba8, LOGICAL, 0)
+                .unwrap()
+        );
+        if filter {
+            assert!(
+                output
+                    .register_filtered_asset("error", RASTER, &texture.rgba8, LOGICAL, 0)
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn asset_decode_validates_metadata_and_retains_source_pixels() {
+    let texture = TextureFrame::from_vec(RASTER.width, RASTER.height, CHECKPOINT.to_vec()).unwrap();
+    let raw = GpuAssetScaleRequestV3 {
+        header: Header::of::<GpuAssetScaleRequestV3>(),
+        resource: label_bytes("sprite").unwrap(),
+        image: encode_image(RASTER.width, RASTER.height, GPU_IMAGE_RGBA8, &texture.rgba8).unwrap(),
+        target: Extent::default(),
+        flags: GPU_ASSET_FILTER_ALPHA_SAFE,
+        reserved: 0,
+    };
+    let invalid_utf8 = [0xff];
+    let oversized = [b'x'; GPU_MAX_LABEL_BYTES + 1];
+    let invalid = [
+        GpuAssetScaleRequestV3 {
+            header: Header::of::<Header>(),
+            ..raw
+        },
+        GpuAssetScaleRequestV3 { flags: 3, ..raw },
+        GpuAssetScaleRequestV3 { reserved: 1, ..raw },
+        GpuAssetScaleRequestV3 {
+            resource: Bytes::EMPTY,
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            resource: Bytes::new(&invalid_utf8),
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            resource: Bytes::new(&oversized),
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            target: Extent {
+                width: 0,
+                height: 1,
+            },
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            target: Extent {
+                width: MAX_RENDER_EXTENT + 1,
+                height: 1,
+            },
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            target: Extent {
+                width: MAX_RENDER_EXTENT,
+                height: MAX_RENDER_EXTENT,
+            },
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            image: GpuImageV1 {
+                format: 0,
+                ..raw.image
+            },
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            image: GpuImageV1 {
+                retain: None,
+                ..raw.image
+            },
+            ..raw
+        },
+        GpuAssetScaleRequestV3 {
+            image: GpuImageV1 {
+                release: None,
+                ..raw.image
+            },
+            ..raw
+        },
+    ];
+    for request in invalid {
+        assert_eq!(
+            unsafe { decode_asset_scale(&request) }.err(),
+            Some(INVALID_ARGUMENT)
+        );
+    }
+    let decoded = unsafe { decode_asset_scale(&raw) }.unwrap();
+    assert_eq!(
+        decoded.pixels.allocation_ptr(),
+        texture.rgba8.allocation_ptr()
+    );
+    drop(texture);
+    assert_eq!(decoded.pixels.as_slice(), &CHECKPOINT);
+    assert_eq!(decoded.resource, "sprite");
+    assert_eq!(decoded.source, RASTER);
+    assert_eq!(decoded.target, Extent::default());
+    assert_eq!(decoded.flags, GPU_ASSET_FILTER_ALPHA_SAFE);
+}
+
 #[test]
 fn client_preserves_scene_order_and_captures_only_on_request() {
     let mut base = open_prefix();

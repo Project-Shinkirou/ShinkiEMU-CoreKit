@@ -156,6 +156,18 @@
 
 #define ShinkiEmuGPU_MAX_IMAGE_BYTES ((128 * 1024) * 1024)
 
+/**
+ * Opaque CG or background eligible for Anime4K, Real-ESRGAN, FSR, and other
+ * stages of the full GPU filter chain.
+ */
+#define ShinkiEmuGPU_ASSET_FILTER_OPAQUE 1
+
+/**
+ * Transparent sprite or UI asset requiring alpha-safe filtering to preserve
+ * clean edges without halos.
+ */
+#define ShinkiEmuGPU_ASSET_FILTER_ALPHA_SAFE 2
+
 #define ShinkiEmuGPU_CLEAR 1
 
 #define ShinkiEmuGPU_RECT 2
@@ -1000,6 +1012,58 @@ typedef struct ShinkiEmuGpuSceneServiceV2 {
                                     const struct ShinkiEmuGpuRasterFrameV2*,
                                     struct ShinkiEmuError*);
 } ShinkiEmuGpuSceneServiceV2;
+
+/**
+ * Load-time request for a GPU-filtered texture in the scene resource namespace.
+ */
+typedef struct ShinkiEmuGpuAssetScaleRequestV3 {
+  struct ShinkiEmuHeader header;
+  /**
+   * Stable, non-empty UTF-8 sprite or texture resource ID.
+   * Limited to `GPU_MAX_LABEL_BYTES` and borrowed through the call.
+   */
+  struct ShinkiEmuBytes resource;
+  /**
+   * Source RGBA8 sRGB pixels. The host may retain the image for queued work.
+   */
+  struct ShinkiEmuGpuImageV1 image;
+  /**
+   * Desired physical pixel extent. Both axes must be nonzero and at most
+   * `MAX_RENDER_EXTENT`, with RGBA8 size bounded by `GPU_MAX_IMAGE_BYTES`.
+   * At 0×0, the host chooses based on the active filter and viewport.
+   */
+  struct ShinkiEmuExtent target;
+  /**
+   * One of the GPU asset filter modes. Zero defaults to opaque.
+   */
+  uint32_t flags;
+  /**
+   * Must be zero.
+   */
+  uint32_t reserved;
+} ShinkiEmuGpuAssetScaleRequestV3;
+
+/**
+ * Optional tail advertised by `base.base.size`. The service version stays 1.
+ */
+typedef struct ShinkiEmuGpuSceneServiceV3 {
+  struct ShinkiEmuGpuSceneServiceV2 base;
+  /**
+   * `OK` means the host registered or queued a resident GPU-filtered texture
+   * under the requested resource for scene target `id`, without GPU readback.
+   * Subsequent Sprite/Texture commands use that texture and map logical
+   * source rectangles against the original `image.extent`.
+   *
+   * `UNSUPPORTED` means there is no active asset filter or the asset would
+   * not benefit from upscaling. The core can upload the original texture
+   * through the normal path. Other results use the standard ABI errors
+   * `INVALID_ARGUMENT`, `STALE_CONTEXT`, `CAPACITY`, and `CORE_ERROR`.
+   */
+  ShinkiEmuStatus (*register_filtered_asset)(void*,
+                                             uint64_t,
+                                             const struct ShinkiEmuGpuAssetScaleRequestV3*,
+                                             struct ShinkiEmuError*);
+} ShinkiEmuGpuSceneServiceV3;
 
 /**
  * Optional Android `CoreApi.extension` table for a dynamically loaded core.

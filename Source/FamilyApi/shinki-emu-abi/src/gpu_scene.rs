@@ -9,6 +9,12 @@ pub const GPU_MAX_COMMANDS: usize = 65_536;
 pub const GPU_MAX_GLYPHS: usize = 65_536;
 pub const GPU_MAX_LABEL_BYTES: usize = 512;
 pub const GPU_MAX_IMAGE_BYTES: usize = 128 * 1024 * 1024;
+/// Opaque CG or background eligible for Anime4K, Real-ESRGAN, FSR, and other
+/// stages of the full GPU filter chain.
+pub const GPU_ASSET_FILTER_OPAQUE: u32 = 1;
+/// Transparent sprite or UI asset requiring alpha-safe filtering to preserve
+/// clean edges without halos.
+pub const GPU_ASSET_FILTER_ALPHA_SAFE: u32 = 2;
 
 pub const GPU_CLEAR: u32 = 1;
 pub const GPU_RECT: u32 = 2;
@@ -191,6 +197,45 @@ pub struct GpuSceneServiceV2 {
     >,
 }
 
+/// Load-time request for a GPU-filtered texture in the scene resource namespace.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpuAssetScaleRequestV3 {
+    pub header: Header,
+    /// Stable, non-empty UTF-8 sprite or texture resource ID.
+    /// Limited to `GPU_MAX_LABEL_BYTES` and borrowed through the call.
+    pub resource: Bytes,
+    /// Source RGBA8 sRGB pixels. The host may retain the image for queued work.
+    pub image: GpuImageV1,
+    /// Desired physical pixel extent. Both axes must be nonzero and at most
+    /// `MAX_RENDER_EXTENT`, with RGBA8 size bounded by `GPU_MAX_IMAGE_BYTES`.
+    /// At 0×0, the host chooses based on the active filter and viewport.
+    pub target: Extent,
+    /// One of the GPU asset filter modes. Zero defaults to opaque.
+    pub flags: u32,
+    /// Must be zero.
+    pub reserved: u32,
+}
+
+/// Optional tail advertised by `base.base.size`. The service version stays 1.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpuSceneServiceV3 {
+    pub base: GpuSceneServiceV2,
+    /// `OK` means the host registered or queued a resident GPU-filtered texture
+    /// under the requested resource for scene target `id`, without GPU readback.
+    /// Subsequent Sprite/Texture commands use that texture and map logical
+    /// source rectangles against the original `image.extent`.
+    ///
+    /// `UNSUPPORTED` means there is no active asset filter or the asset would
+    /// not benefit from upscaling. The core can upload the original texture
+    /// through the normal path. Other results use the standard ABI errors
+    /// `INVALID_ARGUMENT`, `STALE_CONTEXT`, `CAPACITY`, and `CORE_ERROR`.
+    pub register_filtered_asset: Option<
+        unsafe extern "C" fn(*mut c_void, u64, *const GpuAssetScaleRequestV3, *mut Error) -> Status,
+    >,
+}
+
 impl GpuSceneServiceV1 {
     pub fn validate(&self) -> Result<(), Status> {
         if self.version != GPU_SCENE_VERSION
@@ -245,5 +290,31 @@ impl OpenRequest {
         let service = unsafe { *service };
         service.validate()?;
         Ok(Some(service))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn asset_filter_is_an_additive_service_tail() {
+        assert_eq!(crate::ABI_VERSION, 3);
+        assert_eq!(GPU_SCENE_VERSION, 1);
+        assert_eq!(offset_of!(GpuSceneServiceV2, base), 0);
+        assert_eq!(offset_of!(GpuSceneServiceV3, base), 0);
+        assert_eq!(
+            align_of::<GpuSceneServiceV3>(),
+            align_of::<GpuSceneServiceV1>()
+        );
+        assert_eq!(
+            offset_of!(GpuSceneServiceV3, register_filtered_asset),
+            size_of::<GpuSceneServiceV2>()
+        );
+        assert_eq!(
+            size_of::<GpuSceneServiceV3>(),
+            size_of::<GpuSceneServiceV2>() + size_of::<*const c_void>()
+        );
     }
 }

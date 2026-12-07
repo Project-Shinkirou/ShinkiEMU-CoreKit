@@ -15,12 +15,15 @@ pub use output::{SceneOutput, SceneRequirements};
 
 type PresentRaster =
     unsafe extern "C" fn(*mut c_void, u64, *const GpuRasterFrameV2, *mut Error) -> Status;
+type RegisterFilteredAsset =
+    unsafe extern "C" fn(*mut c_void, u64, *const GpuAssetScaleRequestV3, *mut Error) -> Status;
 
 /// Copy of the optional service table and the open request's session epoch.
 #[derive(Clone, Copy)]
 pub struct GpuSceneHost {
     service: GpuSceneServiceV1,
     present_raster: Option<PresentRaster>,
+    register_filtered_asset: Option<RegisterFilteredAsset>,
     session_epoch: u64,
 }
 
@@ -44,17 +47,24 @@ impl GpuSceneHost {
         let Some(service) = (unsafe { abi::OpenRequest::gpu_scene(request)? }) else {
             return Ok(None);
         };
+        // The v1 reader validated the request, service prefix, and declared
+        // size. The tables share alignment and each tail is gated by size.
+        let table = unsafe { (*request.cast::<OpenRequestGpuV1>()).gpu_scene };
         let present_raster = if service.size as usize >= std::mem::size_of::<GpuSceneServiceV2>() {
-            // The v1 reader validated the original request, service prefix,
-            // and its declared size. Both tables have the same alignment.
-            let table = unsafe { (*request.cast::<OpenRequestGpuV1>()).gpu_scene };
             unsafe { (*table.cast::<GpuSceneServiceV2>()).present_raster }
         } else {
             None
         };
+        let register_filtered_asset =
+            if service.size as usize >= std::mem::size_of::<GpuSceneServiceV3>() {
+                unsafe { (*table.cast::<GpuSceneServiceV3>()).register_filtered_asset }
+            } else {
+                None
+            };
         Ok(Some(Self {
             service,
             present_raster,
+            register_filtered_asset,
             session_epoch: unsafe { (*request).session_epoch },
         }))
     }
@@ -80,6 +90,7 @@ impl GpuSceneHost {
                 Ok(Some(GpuSceneClient {
                     service: self.service,
                     present_raster: self.present_raster,
+                    register_filtered_asset: self.register_filtered_asset,
                     target,
                     commands: Vec::new(),
                     glyphs: Vec::new(),
@@ -99,6 +110,7 @@ impl GpuSceneHost {
 pub struct GpuSceneClient {
     service: GpuSceneServiceV1,
     present_raster: Option<PresentRaster>,
+    register_filtered_asset: Option<RegisterFilteredAsset>,
     target: NonZeroU64,
     commands: Vec<GpuSceneCommandV1>,
     glyphs: Vec<GpuGlyphV1>,
@@ -106,6 +118,52 @@ pub struct GpuSceneClient {
 }
 
 impl GpuSceneClient {
+    /// Reports whether the host provides the registration callback.
+    pub fn supports_asset_filter(&self) -> bool {
+        self.register_filtered_asset.is_some()
+    }
+
+    /// Requests a resident filtered texture for this target. A false result
+    /// leaves the core on the normal texture upload path.
+    pub fn register_filtered_asset(
+        &self,
+        resource: &str,
+        extent: abi::Extent,
+        pixels: &OwnedPixelBuffer,
+        target: abi::Extent,
+        flags: u32,
+    ) -> Result<bool, SessionError> {
+        let Some(register) = self.register_filtered_asset else {
+            return Ok(false);
+        };
+        let request = GpuAssetScaleRequestV3 {
+            header: Header::of::<GpuAssetScaleRequestV3>(),
+            resource: label_bytes(resource).map_err(encode_error)?,
+            image: encode_image(extent.width, extent.height, GPU_IMAGE_RGBA8, pixels)
+                .map_err(encode_error)?,
+            target,
+            flags,
+            reserved: 0,
+        };
+        let mut error = Error::default();
+        match unsafe {
+            register(
+                self.service.context,
+                self.target.get(),
+                &request,
+                &mut error,
+            )
+        } {
+            OK => Ok(true),
+            UNSUPPORTED => Ok(false),
+            _ => Err(host_error(
+                &error,
+                "SHINKI_EMU_GPU_ASSET_FILTER",
+                "GPU asset registration failed",
+            )),
+        }
+    }
+
     /// `frame` already contains its raster mapping. `logical` is metadata.
     /// The host must consume the wire spans before returning, and may retain
     /// any pixel data it needs through the image callbacks.
@@ -694,6 +752,52 @@ pub unsafe fn decode_raster(frame: &GpuRasterFrameV2) -> Result<OwnedPixelBuffer
     }
     validate_extents(frame.logical, frame.image.extent)?;
     unsafe { decode_image(&frame.image, GPU_IMAGE_RGBA8) }
+}
+
+pub struct DecodedAssetScale {
+    pub resource: String,
+    pub source: abi::Extent,
+    pub target: abi::Extent,
+    pub flags: u32,
+    pub pixels: OwnedPixelBuffer,
+}
+
+/// Validates an asset request and retains its source pixels without copying.
+///
+/// # Safety
+/// The resource span must be readable for this call. The image and callbacks
+/// must satisfy the lifetime contract of `GpuImageV1`.
+pub unsafe fn decode_asset_scale(
+    raw: &GpuAssetScaleRequestV3,
+) -> Result<DecodedAssetScale, Status> {
+    if !raw.header.accepts::<GpuAssetScaleRequestV3>()
+        || raw.reserved != 0
+        || !matches!(
+            raw.flags,
+            0 | GPU_ASSET_FILTER_OPAQUE | GPU_ASSET_FILTER_ALPHA_SAFE
+        )
+    {
+        return Err(INVALID_ARGUMENT);
+    }
+    let target = raw.target;
+    if target != Extent::default()
+        && (target.width > MAX_RENDER_EXTENT
+            || target.height > MAX_RENDER_EXTENT
+            || pixel_len(target, 4, GPU_MAX_IMAGE_BYTES).is_none())
+    {
+        return Err(INVALID_ARGUMENT);
+    }
+    let resource = unsafe { decode_label(raw.resource)? };
+    if resource.is_empty() {
+        return Err(INVALID_ARGUMENT);
+    }
+    Ok(DecodedAssetScale {
+        resource,
+        source: raw.image.extent,
+        target,
+        flags: raw.flags,
+        pixels: unsafe { decode_image(&raw.image, GPU_IMAGE_RGBA8)? },
+    })
 }
 
 unsafe fn decode_texture(image: &GpuImageV1) -> Result<TextureFrame, Status> {

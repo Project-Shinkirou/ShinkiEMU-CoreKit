@@ -19,6 +19,11 @@ use roukaku_platform_common::{
 
 /// The VM/Kira/movie source clock written to every native output.
 const SOURCE_RATE: u32 = 48_000;
+// 512 frames per block, about 85 ms on desktop or 171 ms on mobile at 48 kHz.
+#[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
+const DEVICE_BLOCKS: usize = 16;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
+const DEVICE_BLOCKS: usize = 8;
 const SOURCE_CHANNELS: u16 = 2;
 
 /// Cloneable, thread-safe view of one output's timeline. It stays readable
@@ -181,7 +186,6 @@ impl NativeAudioOutput {
         )
         .map_err(conversion_error)?;
         let chunk_samples = 512 * usize::from(supported.channels());
-        const DEVICE_BLOCKS: usize = 4;
         let format = supported.sample_format();
         let config = supported.into();
         let (producer, consumer, telemetry) =
@@ -254,6 +258,7 @@ impl NativeAudioOutput {
             sample_rate: SOURCE_RATE,
             channels: SOURCE_CHANNELS,
             chunk_frames: 512,
+            // Keep the automation clock's existing four-block capacity.
             max_buffered_frames: 2048,
             start_paused: false,
             capture_samples: false,
@@ -579,8 +584,10 @@ mod tests {
     fn bounded_pipeline(
         wake: &AudioWakeRegistration,
         timeout: Duration,
+        blocks: usize,
     ) -> (Pipeline, NativeAudioConsumer) {
-        let (producer, consumer, telemetry) = NativeAudioQueue::create(1, 8, wake.clone()).unwrap();
+        let (producer, consumer, telemetry) =
+            NativeAudioQueue::create(blocks, 8, wake.clone()).unwrap();
         let clock = Arc::new(PlaybackClock::new(
             AudioTelemetry::Device(telemetry),
             48_000,
@@ -596,7 +603,7 @@ mod tests {
                 bounded: Some(DeviceCapacity {
                     wake: wake.clone(),
                     observed_wake: 0,
-                    blocks: 1,
+                    blocks: blocks as u64,
                     timeout,
                 }),
             },
@@ -615,7 +622,7 @@ mod tests {
 
         let stop = AtomicBool::new(false);
         let wake = AudioWakeRegistration::default();
-        let (mut pipeline, mut consumer) = bounded_pipeline(&wake, Duration::from_secs(2));
+        let (mut pipeline, mut consumer) = bounded_pipeline(&wake, Duration::from_secs(2), 1);
         let failed = pipeline.failed.clone();
         for kind in [Xrun, DeviceChanged, RealtimeDenied] {
             on_stream_error(kind.into(), &failed, Some(&stop), &wake);
@@ -656,14 +663,35 @@ mod tests {
     fn bounded_queue_stalls_until_a_full_block_is_recycled() {
         let stop = AtomicBool::new(false);
         let wake = AudioWakeRegistration::default();
-        let (mut pipeline, mut consumer) = bounded_pipeline(&wake, Duration::from_millis(30));
-        pipeline.write(vec![0.25; 8], &stop).unwrap().unwrap();
+        let expected = if cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            target_env = "ohos"
+        )) {
+            16
+        } else {
+            8
+        };
+        assert_eq!(DEVICE_BLOCKS, expected);
+        let (mut pipeline, mut consumer) =
+            bounded_pipeline(&wake, Duration::from_millis(30), DEVICE_BLOCKS);
+        let mut underflow = [1.0; 8];
+        assert!(consumer.fill_output_f32(&mut underflow));
+        assert_eq!(underflow, [0.0; 8]);
+        for _ in 0..DEVICE_BLOCKS {
+            pipeline.write(vec![0.25; 8], &stop).unwrap().unwrap();
+        }
+        assert_eq!(pipeline.clock.progress().played_frames, 0);
         assert_eq!(consumer.pop_samples(&mut [0.0; 8]), 8);
         pipeline.write(vec![0.5; 8], &stop).unwrap().unwrap();
         assert_eq!(consumer.pop_samples(&mut [0.0; 7]), 7);
         let cause = pipeline.write(vec![0.75; 8], &stop).unwrap_err();
         assert_eq!(cause.code, "SHINKI_EMU_AUDIO_STALLED");
-        assert_eq!(pipeline.clock.progress().accepted_frames, 8);
+        assert_eq!(
+            pipeline.clock.progress().accepted_frames,
+            (DEVICE_BLOCKS as u64 + 1) * 4
+        );
+        assert_eq!(pipeline.clock.progress().played_frames, 7);
         assert!(!stop.load(Ordering::Acquire));
     }
 
@@ -671,7 +699,7 @@ mod tests {
     fn bounded_queue_host_cancel_does_not_report_an_audio_failure() {
         let stop = AtomicBool::new(false);
         let wake = AudioWakeRegistration::default();
-        let (mut pipeline, _consumer) = bounded_pipeline(&wake, Duration::from_secs(5));
+        let (mut pipeline, _consumer) = bounded_pipeline(&wake, Duration::from_secs(5), 1);
         pipeline.write(vec![0.25; 8], &stop).unwrap().unwrap();
         std::thread::scope(|scope| {
             let (entered, writing) = std::sync::mpsc::channel();
