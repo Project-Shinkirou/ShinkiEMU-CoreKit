@@ -39,6 +39,8 @@ fn fixture() -> (TextScene, TextLayoutRequest) {
             voice: None,
         }],
         constraint: LayoutConstraint {
+            rendering_preset: TextRenderingPreset::Modern,
+            raster_scale: 1.0,
             max_width: 128.0,
             max_height: None,
             max_lines: None,
@@ -171,8 +173,7 @@ fn translucent_outline_uses_one_coverage_mask_before_the_clipped_fill() {
     assert_eq!(lifecycle, 2);
     assert_eq!(pixel(4, 3), &[255, 0, 0, 128]); // Two source samples overlap in the disk.
     assert_eq!(pixel(5, 4), &[0, 255, 0, 255]); // Opaque fill has no underlying stroke.
-    // Both layers keep their linear coverage; only their RGB mix changes.
-    assert_eq!(pixel(4, 4), &[123, 231, 0, 160]);
+    assert_eq!(pixel(4, 4), &[50, 205, 0, 159]); // Translucent fill over stroke.
     assert_eq!(pixel(2, 4), &[0; 4]); // Same region clip for outline and fill.
     assert_eq!(pixel(7, 2), &[0; 4]); // The disk does not include its square corner.
 
@@ -189,7 +190,7 @@ fn translucent_outline_uses_one_coverage_mask_before_the_clipped_fill() {
 }
 
 #[test]
-fn raster_uses_logical_placement_and_fractional_region_origin() {
+fn scaled_frame_emits_physical_glyph_origins_and_translates_the_batch() {
     let (mut scene, request) = fixture();
     let mut region = TextSceneLayout {
         request,
@@ -197,48 +198,42 @@ fn raster_uses_logical_placement_and_fractional_region_origin() {
         rgba: [255; 4],
         outline: None,
     };
-    let shaped = scene.shape_shared(&region.request).unwrap();
-    let mut positioned = Arc::clone(&shaped);
-    Arc::make_mut(&mut positioned)
-        .place_glyphs(|_, _, glyph| {
-            let mut placement = GlyphPlacement::from(glyph);
-            placement.x += 0.25;
-            placement.y += 0.25;
-            Some(placement)
-        })
-        .unwrap();
-    let draw = |scene: &mut TextScene, region: &TextSceneLayout, placement: &Arc<_>| {
+    let mut resource_id = None;
+    for translation in [(1, 1), (3, 3)] {
+        region.translation = translation;
+        let mut expected_origin = (0, 0);
         let frame = scene
-            .frame_parts_with_layout(std::slice::from_ref(region), 1.5, |_, logical| {
-                assert!(Arc::ptr_eq(&logical, &shaped));
-                Ok(Arc::clone(placement))
+            .frame_parts_with_layout(std::slice::from_ref(&region), 1.5, |_, layout| {
+                let glyph = &layout.shaped_runs[0].glyphs[0];
+                expected_origin = (glyph.render_x.unwrap(), glyph.render_y.unwrap());
+                Ok(layout)
             })
             .unwrap();
-        let [SceneCommand::LinearGlyphRun { glyphs, .. }] = frame.layouts[0].commands.as_slice()
+        let [
+            SceneCommand::PushTransform { transform },
+            SceneCommand::GlyphRun { glyphs, .. },
+            SceneCommand::PopTransform,
+        ] = frame.layouts[0].commands.as_slice()
         else {
-            panic!("expected a single linear glyph run");
+            panic!("expected a translated glyph run");
         };
-        let upload = frame
-            .lifecycle
-            .iter()
-            .any(|command| matches!(command, SceneCommand::UploadGlyph { .. }));
-        (glyphs[0].clone(), upload)
-    };
-    let (initial, _) = draw(&mut scene, &region, &shaped);
-    let (placed, upload) = draw(&mut scene, &region, &positioned);
-    assert!(upload);
-    assert_ne!(initial.resource_id, placed.resource_id);
-
-    region.translation = (3, 3);
-    let (translated, upload) = draw(&mut scene, &region, &positioned);
-    assert!(!upload);
-    assert_eq!(translated.resource_id, placed.resource_id);
-    assert_eq!((translated.x - placed.x, translated.y - placed.y), (3, 3));
-
-    for translation in [(2, 3), (3, 2)] {
-        region.translation = translation;
-        let (fractional, upload) = draw(&mut scene, &region, &positioned);
-        assert!(upload);
-        assert_ne!(fractional.resource_id, placed.resource_id);
+        assert_eq!(
+            *transform,
+            Transform2D::translation(translation.0 as f32 * 1.5, translation.1 as f32 * 1.5)
+        );
+        assert_eq!((glyphs[0].x, glyphs[0].y), expected_origin);
+        assert_eq!(glyphs[0].raster_placement, None);
+        if let Some(previous) = &resource_id {
+            assert_eq!(&glyphs[0].resource_id, previous);
+            assert!(frame.lifecycle.is_empty());
+        } else {
+            resource_id = Some(glyphs[0].resource_id.clone());
+            assert!(
+                frame
+                    .lifecycle
+                    .iter()
+                    .any(|command| { matches!(command, SceneCommand::UploadGlyph { .. }) })
+            );
+        }
     }
 }

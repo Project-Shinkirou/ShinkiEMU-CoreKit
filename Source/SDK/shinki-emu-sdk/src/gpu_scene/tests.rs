@@ -24,6 +24,48 @@ fn wire_frame(commands: &[GpuSceneCommandV1]) -> GpuSceneFrameV1 {
 }
 
 #[test]
+fn legacy_linear_glyph_run_decodes_and_reencodes_as_glyph_run() {
+    let glyph = GpuGlyphV1 {
+        resource: label_bytes("glyph").unwrap(),
+        x: -3,
+        y: 5,
+        rotation_quadrants: 2,
+    };
+    let wire = GpuSceneCommandV1 {
+        op: GPU_LINEAR_GLYPH_RUN,
+        mode: u32::MAX,
+        id: label_bytes("legacy").unwrap(),
+        color: [1, 2, 3, 4],
+        opacity: 0.5,
+        glyphs: &glyph,
+        glyph_count: 1,
+        ..GpuSceneCommandV1::default()
+    };
+    let mut decoded = Vec::new();
+    unsafe { decode(&wire_frame(&[wire]), &mut decoded) }.unwrap();
+    assert_eq!(
+        decoded,
+        [SceneCommand::GlyphRun {
+            id: "legacy".into(),
+            glyphs: Arc::from([GlyphInstance {
+                resource_id: "glyph".into(),
+                x: -3,
+                y: 5,
+                rotation_quadrants: 2,
+                raster_placement: None,
+            }]),
+            rgba: [1, 2, 3, 4],
+            opacity: 0.5,
+            blend: BlendMode::Alpha,
+        }],
+    );
+    let mut glyphs = Vec::new();
+    let encoded = encode_command(&decoded[0], &mut glyphs).unwrap();
+    assert_eq!(encoded.op, GPU_GLYPH_RUN);
+    assert_eq!(encoded.mode, GPU_BLEND_ALPHA);
+}
+
+#[test]
 fn retained_pixels_survive_the_source_frame_without_copying() {
     let pixels = Arc::new([21, 22, 23, 24]);
     let weak = Arc::downgrade(&pixels);
@@ -470,6 +512,7 @@ fn client_preserves_scene_order_and_captures_only_on_request() {
                     x: -1,
                     y: 5,
                     rotation_quadrants: 3,
+                    raster_placement: None,
                 }]
                 .into();
                 let destination = RectI::new(-2, 1, 6, 4);
@@ -521,11 +564,12 @@ fn client_preserves_scene_order_and_captures_only_on_request() {
                             opacity: 0.75,
                             blend: BlendMode::Add,
                         },
-                        SceneCommand::LinearGlyphRun {
+                        SceneCommand::GlyphRun {
                             id: "second".into(),
                             glyphs,
                             rgba: [10, 11, 12, 13],
                             opacity: 0.5,
+                            blend: BlendMode::Alpha,
                         },
                         SceneCommand::Texture {
                             id: "texture".into(),

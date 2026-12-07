@@ -331,7 +331,7 @@ fn encode(
     }
     let total_glyphs = source.iter().try_fold(0usize, |total, command| {
         let len = match command {
-            SceneCommand::GlyphRun { glyphs, .. } | SceneCommand::LinearGlyphRun { glyphs, .. } => {
+            SceneCommand::GlyphRun { glyphs, .. } => {
                 glyphs.len()
             }
             _ => 0,
@@ -434,6 +434,7 @@ fn encode_glyphs(
     for glyph in run {
         glyphs.push(GpuGlyphV1 {
             resource: label_bytes(&glyph.resource_id)?,
+            // ABI v3 carries only the integer logical origin.
             x: glyph.x,
             y: glyph.y,
             rotation_quadrants: u32::from(glyph.rotation_quadrants),
@@ -521,25 +522,15 @@ fn encode_command(
             glyphs: run,
             rgba,
             opacity,
-            ..
-        }
-        | LinearGlyphRun {
-            id,
-            glyphs: run,
-            rgba,
-            opacity,
+            blend,
         } => {
             wire.id = label_bytes(id)?;
             wire.color = *rgba;
             wire.opacity = unit_opacity(*opacity)?;
             wire.glyph_count = run.len();
             wire.glyphs = encode_glyphs(run, glyphs)?;
-            if let GlyphRun { blend, .. } = command {
-                wire.mode = encode_blend(*blend);
-                GPU_GLYPH_RUN
-            } else {
-                GPU_LINEAR_GLYPH_RUN
-            }
+            wire.mode = encode_blend(*blend);
+            GPU_GLYPH_RUN
         }
         PushClip { rect } => {
             wire.rect = encode_rect(*rect);
@@ -833,6 +824,7 @@ unsafe fn decode_glyph(glyph: &GpuGlyphV1) -> Result<GlyphInstance, Status> {
         x: glyph.x,
         y: glyph.y,
         rotation_quadrants,
+        raster_placement: None,
     })
 }
 
@@ -925,17 +917,16 @@ unsafe fn decode_command(
             opacity: unit_opacity(wire.opacity)?,
             blend: decode_blend(wire.mode)?,
         },
-        GPU_GLYPH_RUN => GlyphRun {
+        GPU_GLYPH_RUN | GPU_LINEAR_GLYPH_RUN => GlyphRun {
             id: unsafe { decode_label(wire.id)? },
             rgba: wire.color,
             opacity: unit_opacity(wire.opacity)?,
-            blend: decode_blend(wire.mode)?,
-            glyphs: unsafe { decode_glyphs(wire, glyph_budget)? },
-        },
-        GPU_LINEAR_GLYPH_RUN => LinearGlyphRun {
-            id: unsafe { decode_label(wire.id)? },
-            rgba: wire.color,
-            opacity: unit_opacity(wire.opacity)?,
+            blend: if wire.op == GPU_LINEAR_GLYPH_RUN {
+                // The legacy opcode did not carry a blend mode.
+                BlendMode::Alpha
+            } else {
+                decode_blend(wire.mode)?
+            },
             glyphs: unsafe { decode_glyphs(wire, glyph_budget)? },
         },
         GPU_PUSH_CLIP => PushClip {

@@ -108,6 +108,7 @@ impl AssScene {
                         x,
                         y,
                         rotation_quadrants: 0,
+                        raster_placement: None,
                     }]),
                     rgba,
                     opacity: 1.0,

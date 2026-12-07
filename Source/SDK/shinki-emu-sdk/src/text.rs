@@ -1,8 +1,8 @@
 use roukaku_core::{DiagnosticSeverity, Hash256};
-use roukaku_media_core::{GlyphBitmap, GlyphBitmapFormat, MediaError, SceneCommand};
+use roukaku_media_core::{GlyphBitmap, GlyphBitmapFormat, MediaError, SceneCommand, Transform2D};
 use roukaku_text::{
-    CosmicTextLayoutProvider, GlyphResource, LogicalTextLayout, TextLayoutRequest,
-    TextLayoutResult, TextRenderFrameCommands, TextRenderLayoutUpdate, TextRenderResourceOwner,
+    CosmicTextLayoutProvider, GlyphResource, TextLayoutRequest, TextLayoutResult,
+    TextRenderFrameCommands, TextRenderLayoutUpdate, TextRenderResourceOwner,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -113,27 +113,7 @@ impl TextScene {
         &self,
         request: &TextLayoutRequest,
     ) -> Result<Arc<TextLayoutResult>, MediaError> {
-        let layout = self.shape_shared(request)?;
-        self.rasterize_shared(&layout, 1.0, (0.0, 0.0))
-    }
-
-    /// Get logical glyph positions and metrics without allocating raster masks.
-    pub fn shape_shared(
-        &self,
-        request: &TextLayoutRequest,
-    ) -> Result<Arc<LogicalTextLayout>, MediaError> {
-        checked_shape(&self.provider, request)
-    }
-
-    /// Rasterize logical glyphs with a physical offset included in the X/Y phase.
-    /// Returned bitmap origins and clip already include the offset.
-    pub fn rasterize_shared(
-        &self,
-        layout: &LogicalTextLayout,
-        raster_scale: f32,
-        physical_offset: (f32, f32),
-    ) -> Result<Arc<TextLayoutResult>, MediaError> {
-        checked_raster(&self.provider, layout, raster_scale, physical_offset)
+        checked_layout(&self.provider, request, 1.0)
     }
 
     /// Build a frame at a physical raster density while keeping the caller's
@@ -162,26 +142,23 @@ impl TextScene {
         self.frame_parts_with_layout(regions, raster_scale, |_, layout| Ok(layout))
     }
 
-    /// Apply engine placement in logical units before selecting raster size and phase.
-    /// The callback runs in region order. The physical glyph origins and clip
-    /// already include the region translation; draw each stroke before its fill.
+    /// Edit the rasterized layout before generating draw commands.
+    /// The callback runs in region order. Draw each stroke before its fill.
     pub fn frame_parts_with_layout(
         &mut self,
         regions: &[TextSceneLayout],
         raster_scale: f32,
         mut position: impl FnMut(
             usize,
-            Arc<LogicalTextLayout>,
-        ) -> Result<Arc<LogicalTextLayout>, MediaError>,
+            Arc<TextLayoutResult>,
+        ) -> Result<Arc<TextLayoutResult>, MediaError>,
     ) -> Result<TextRenderFrameCommands, MediaError> {
         let provider = &self.provider;
         self.draws.frame(regions, raster_scale, |index, region| {
-            let logical = position(index, checked_shape(provider, &region.request)?)?;
-            let offset = (
-                region.translation.0 as f32 * raster_scale,
-                region.translation.1 as f32 * raster_scale,
-            );
-            checked_raster(provider, &logical, raster_scale, offset)
+            position(
+                index,
+                checked_layout(provider, &region.request, raster_scale)?,
+            )
         })
     }
 
@@ -194,27 +171,14 @@ impl TextScene {
     }
 }
 
-fn checked_shape(
+fn checked_layout(
     provider: &CosmicTextLayoutProvider,
     request: &TextLayoutRequest,
-) -> Result<Arc<LogicalTextLayout>, MediaError> {
-    let layout = provider.shape_shared(request)?;
-    check_diagnostics(&layout)?;
-    Ok(layout)
-}
-
-fn checked_raster(
-    provider: &CosmicTextLayoutProvider,
-    layout: &LogicalTextLayout,
     raster_scale: f32,
-    physical_offset: (f32, f32),
 ) -> Result<Arc<TextLayoutResult>, MediaError> {
-    let layout = provider.rasterize_shared(layout, raster_scale, physical_offset)?;
-    check_diagnostics(&layout)?;
-    Ok(layout)
-}
-
-fn check_diagnostics(layout: &TextLayoutResult) -> Result<(), MediaError> {
+    let mut request = request.clone();
+    request.constraint.raster_scale = raster_scale;
+    let layout = provider.layout_shared(&request)?;
     if layout.diagnostics.iter().any(|diagnostic| {
         matches!(
             diagnostic.severity,
@@ -223,7 +187,7 @@ fn check_diagnostics(layout: &TextLayoutResult) -> Result<(), MediaError> {
     }) {
         return Err(MediaError::Diagnostics(layout.diagnostics.clone()));
     }
-    Ok(())
+    Ok(layout)
 }
 
 impl TextDrawState {
@@ -299,25 +263,54 @@ impl TextDrawState {
             .map(String::as_str)
             .collect::<Vec<_>>();
         let mut frame = self.resources.update_frame(&updates, &removals)?;
-        for layout in &mut frame.layouts {
-            layout.commands = std::mem::take(&mut layout.commands)
-                .into_iter()
-                .map(|command| match command {
-                    SceneCommand::GlyphRun {
-                        id,
-                        glyphs,
-                        rgba,
-                        opacity,
-                        ..
-                    } => SceneCommand::LinearGlyphRun {
-                        id,
-                        glyphs,
-                        rgba,
-                        opacity,
+        let translations = prepared.iter().zip(regions).flat_map(|(region, input)| {
+            std::iter::repeat_n(input.translation, 1 + usize::from(region.outline.is_some()))
+        });
+        let raster_scale = (raster_scale * 256.0).round() / 256.0;
+        for (layout, translation) in frame.layouts.iter_mut().zip(translations) {
+            for command in &mut layout.commands {
+                match command {
+                    // TextScene batches use physical pixels, including across ABI v3.
+                    SceneCommand::GlyphRun { glyphs, .. }
+                        if glyphs.iter().any(|glyph| glyph.raster_placement.is_some()) =>
+                    {
+                        for glyph in Arc::make_mut(glyphs) {
+                            if let Some(placement) = glyph.raster_placement.take() {
+                                let raster_coordinate = |origin: i32, remainder: u16| {
+                                    ((i64::from(origin) * i64::from(placement.scale_units)
+                                        + i64::from(remainder))
+                                        / 256) as i32
+                                };
+                                glyph.x = raster_coordinate(glyph.x, placement.x_remainder);
+                                glyph.y = raster_coordinate(glyph.y, placement.y_remainder);
+                            }
+                        }
+                    }
+                    SceneCommand::PushClip { rect } => {
+                        let scale_axis = |origin: i32, length: u32| {
+                            let scale = f64::from(raster_scale);
+                            let start = (f64::from(origin) * scale).floor();
+                            let end = ((f64::from(origin) + f64::from(length)) * scale).ceil();
+                            (start as i32, (end - start) as u32)
+                        };
+                        (rect.x, rect.width) = scale_axis(rect.x, rect.width);
+                        (rect.y, rect.height) = scale_axis(rect.y, rect.height);
+                    }
+                    _ => {}
+                }
+            }
+            if translation != (0, 0) {
+                layout.commands.insert(
+                    0,
+                    SceneCommand::PushTransform {
+                        transform: Transform2D::translation(
+                            translation.0 as f32 * raster_scale,
+                            translation.1 as f32 * raster_scale,
+                        ),
                     },
-                    command => command,
-                })
-                .collect();
+                );
+                layout.commands.push(SceneCommand::PopTransform);
+            }
         }
         self.outlines = prepared
             .into_iter()
