@@ -214,7 +214,6 @@ impl VideoDecoderWorker {
     }
 
     /// Prefer the platform service, then the built-in Rust decoder.
-    /// FFmpeg is considered only when built with \`video-ffmpeg\`.
     pub fn open_preferred_file(
         source: impl FnOnce(&AtomicBool) -> Result<tempfile::NamedTempFile, CoreError> + Send + 'static,
         platform: Option<roukaku_platform::PlatformHostClient>,
