@@ -38,14 +38,14 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 wgpu = { version = "30.0.1", features = ["static-dxc"] }
 windows = { version = "0.62.2", default-features = false }
-roukaku-byte-source = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-media-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-platform = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-platform-common = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-subtitle = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
-roukaku-text = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "c065f7df3af8c4822045338a345dbfb4c191c5ba" }
+roukaku-byte-source = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-media-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-platform = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-platform-common = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-subtitle = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
+roukaku-text = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "8dc46b48f6eff85486159d110170aab8c3298ded" }
 
 [patch.crates-io]
 ffmpeg-sys-next = { git = "https://github.com/Project-Shinkirou/rust-ffmpeg-sys", rev = "4d990f745d3605142240cb897063af12e20f7c2d" }
