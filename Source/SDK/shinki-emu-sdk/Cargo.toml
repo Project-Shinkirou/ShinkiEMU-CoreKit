@@ -9,7 +9,7 @@ license.workspace = true
 runtime = ["dep:serde", "dep:shinki-emu-abi"]
 gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
 video = ["dep:roukaku-media", "dep:roukaku-platform", "dep:roukaku-byte-source", "dep:pollster", "dep:symphonia", "dep:plmpeg", "dep:ogg", "dep:oxideav-theora", "dep:tempfile"]
-subtitle = ["dep:roukaku-subtitle"]
+subtitle = ["dep:rassa-core", "dep:rassa-fonts", "dep:rassa-parse", "dep:rassa-render", "dep:ttf-parser", "dep:tempfile"]
 audio = ["dep:kira", "dep:symphonia"]
 device-audio = ["runtime", "dep:rubato", "dep:cpal", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:ndk-context"]
 default = ["text", "image", "archive", "cache"]
@@ -26,7 +26,11 @@ roukaku-platform = { workspace = true, optional = true }
 roukaku-platform-common = { workspace = true, optional = true }
 tracing.workspace = true
 roukaku-media = { workspace = true, optional = true }
-roukaku-subtitle = { workspace = true, optional = true }
+rassa-core = { version = "=0.5.1", optional = true }
+rassa-fonts = { version = "=0.5.1", optional = true }
+rassa-parse = { version = "=0.5.1", optional = true }
+rassa-render = { version = "=0.5.1", optional = true }
+ttf-parser = { version = "0.25.1", optional = true }
 kira = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }
 plmpeg = { version = "=0.1.0", optional = true }

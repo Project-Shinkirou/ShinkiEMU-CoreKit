@@ -2,7 +2,7 @@ use crate::CoreError;
 use roukaku_media_core::{
     BlendMode, GlyphBitmap, GlyphBitmapFormat, GlyphInstance, RectI, SceneCommand,
 };
-use roukaku_subtitle::{AssRenderer, FontData, FrameChange, VideoColorSpace};
+use crate::subtitle::{AssRenderer, FontData, FrameChange, VideoColorSpace};
 use std::sync::Arc;
 
 /// Owner-thread ASS renderer with retained GPU masks. No video pixels pass through it.
@@ -20,7 +20,7 @@ impl AssScene {
             return Err(failed());
         }
         Ok(Self {
-            renderer: AssRenderer::new(ass_utf8, fonts).map_err(native_error)?,
+            renderer: AssRenderer::new(ass_utf8, fonts).map_err(subtitle_error)?,
             namespace,
             masks: Vec::new(),
             draws: Vec::new(),
@@ -30,7 +30,7 @@ impl AssScene {
     }
 
     /// Append only resource mutations. Unchanged frames allocate and upload nothing.
-    /// Positions (native 1) reuse masks; Content (native 2) replaces them.
+    /// Position and color changes reuse masks. Content changes replace them.
     pub fn update(
         &mut self,
         position_us: u64,
@@ -50,7 +50,7 @@ impl AssScene {
                 storage,
                 (viewport.width, viewport.height),
             )
-            .map_err(native_error)?;
+            .map_err(subtitle_error)?;
         if frame.change == FrameChange::Unchanged && self.layout == Some(layout) {
             return Ok(false);
         }
@@ -77,7 +77,7 @@ impl AssScene {
                 .ok_or_else(failed)?;
             let rgba = run
                 .rgba_for_video(frame.matrix, video)
-                .map_err(native_error)?;
+                .map_err(subtitle_error)?;
             if content {
                 let size = (run.w as usize)
                     .checked_mul(run.h as usize)
@@ -156,12 +156,12 @@ fn failed() -> CoreError {
         "subtitle geometry or mask residency is invalid",
     )
 }
-fn native_error(error: roukaku_subtitle::SubtitleError) -> CoreError {
+fn subtitle_error(error: crate::subtitle::SubtitleError) -> CoreError {
     let code = match error.kind {
-        roukaku_subtitle::ErrorKind::MissingFont => "SHINKI_EMU_SUBTITLE_FONT",
-        roukaku_subtitle::ErrorKind::MissingGlyph => "SHINKI_EMU_SUBTITLE_GLYPH",
-        roukaku_subtitle::ErrorKind::ColorSpace => "SHINKI_EMU_SUBTITLE_COLOR",
+        crate::subtitle::ErrorKind::MissingFont => "SHINKI_EMU_SUBTITLE_FONT",
+        crate::subtitle::ErrorKind::MissingGlyph => "SHINKI_EMU_SUBTITLE_GLYPH",
+        crate::subtitle::ErrorKind::ColorSpace => "SHINKI_EMU_SUBTITLE_COLOR",
         _ => "SHINKI_EMU_SUBTITLE_RENDER",
     };
-    CoreError::invalid(code, "native subtitle rendering failed")
+    CoreError::invalid(code, "subtitle rendering failed")
 }

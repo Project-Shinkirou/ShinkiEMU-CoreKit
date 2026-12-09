@@ -45,7 +45,7 @@ pub use texture::TextureCache;
 pub mod video;
 
 #[cfg(feature = "subtitle")]
-pub use roukaku_subtitle as subtitle;
+pub mod subtitle;
 #[cfg(feature = "subtitle")]
 mod subtitle_scene;
 #[cfg(feature = "subtitle")]
