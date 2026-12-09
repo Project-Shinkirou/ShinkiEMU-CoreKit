@@ -1,13 +1,24 @@
-//! Thread-owned incremental FFmpeg decode, independent of Engine/VN sessions.
+//! Thread-owned incremental media decode, independent of Engine/VN sessions.
 //! One outstanding operation and a bounded packet batch prevent decoded payload accumulation.
 use crate::CoreError;
+#[cfg(feature = "video-ffmpeg")]
 use roukaku_media::FfmpegPlaybackDecoder;
+#[cfg(feature = "video-ffmpeg")]
+mod ffmpeg;
+#[cfg(feature = "video-ffmpeg")]
+use ffmpeg::FfmpegDecoder;
 pub use roukaku_media::{
-    AudioFramePacket, DecodedMediaPacket, FfmpegAudioOutputFormat, FfmpegStreamLimits,
-    MediaPlaybackConfig, VideoColorMatrix, VideoColorMetadata, VideoColorRange, VideoColorTransfer,
-    VideoFramePacket,
+    AudioFramePacket, DecodedMediaPacket, MediaPlaybackConfig, VideoColorMatrix,
+    VideoColorMetadata, VideoColorRange, VideoColorTransfer, VideoFramePacket,
 };
+#[cfg(feature = "video-ffmpeg")]
+pub use roukaku_media::{FfmpegAudioOutputFormat, FfmpegStreamLimits};
+mod audio_stream;
+mod native;
 mod pcm;
+mod platform;
+mod program_stream;
+mod theora;
 pub use pcm::{PcmMixResult, PcmQueue};
 use std::sync::{
     Arc,
@@ -15,6 +26,139 @@ use std::sync::{
     mpsc,
 };
 use std::thread::JoinHandle;
+
+#[derive(Clone, Copy, Debug)]
+pub struct AudioOutputFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VideoLimits {
+    pub max_encoded_bytes: usize,
+    pub max_audio_packet_bytes: usize,
+    pub max_video_frame_bytes: usize,
+}
+
+impl Default for VideoLimits {
+    fn default() -> Self {
+        Self {
+            max_encoded_bytes: 256 * 1024 * 1024,
+            max_audio_packet_bytes: 32 * 1024,
+            max_video_frame_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+trait Stream {
+    fn config(&self) -> MediaPlaybackConfig;
+    fn next(&mut self, stop: &AtomicBool) -> Result<Option<DecodedMediaPacket>, CoreError>;
+    fn seek(&mut self, position: u64, stop: &AtomicBool) -> Result<u64, CoreError>;
+    fn close(&mut self) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+struct FileStream {
+    decoder: Box<dyn Stream>,
+    _input: Option<tempfile::NamedTempFile>,
+}
+
+impl FileStream {
+    fn preferred(
+        file: tempfile::NamedTempFile,
+        host: Option<roukaku_platform::PlatformHostClient>,
+        limits: VideoLimits,
+        audio: Option<AudioOutputFormat>,
+        stop: &AtomicBool,
+    ) -> Result<Self, CoreError> {
+        use std::io::Read;
+        let mut prefix = [0; 16];
+        let mut input = file.reopen().map_err(source_error)?;
+        let size = input.metadata().map_err(source_error)?.len();
+        if size == 0 || size > limits.max_encoded_bytes as u64 {
+            return Err(CoreError::invalid(
+                "SHINKI_EMU_VIDEO_SOURCE",
+                "invalid encoded input size",
+            ));
+        }
+        let header_len = size.min(prefix.len() as u64) as usize;
+        input
+            .read_exact(&mut prefix[..header_len])
+            .map_err(source_error)?;
+        let is_ps = prefix.starts_with(&[0, 0, 1, 0xba]);
+        let is_ogg = prefix.starts_with(b"OggS");
+        // MPEG-1 Program Stream support varies by platform. Use the
+        // portable demuxer and decoder for this legacy container.
+        let codec = if is_ps {
+            None
+        } else if &prefix[4..8] == b"ftyp" {
+            Some("mp4")
+        } else if prefix.starts_with(b"RIFF") && &prefix[8..12] == b"AVI " {
+            Some("avi")
+        } else if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+            Some("webm")
+        } else if prefix.starts_with(&[0x30, 0x26, 0xb2, 0x75]) {
+            Some("wmv")
+        } else {
+            None
+        };
+        if let Some(codec) = codec
+            && let Some(decoder) =
+                platform::try_open(host, codec, file.path(), limits, audio, stop)?
+        {
+            return Ok(Self {
+                decoder: Box::new(decoder),
+                _input: Some(file),
+            });
+        }
+        if is_ps {
+            match native::NativeStream::open(file.path(), limits, audio, stop) {
+                Ok(decoder) => {
+                    return Ok(Self {
+                        decoder: Box::new(decoder),
+                        _input: Some(file),
+                    });
+                }
+                #[cfg(feature = "video-ffmpeg")]
+                Err(error) if error.code() == "SHINKI_EMU_VIDEO_UNSUPPORTED" => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if is_ogg {
+            match theora::TheoraStream::open(file.path(), limits, audio, stop) {
+                Ok(decoder) => {
+                    return Ok(Self {
+                        decoder: Box::new(decoder),
+                        _input: Some(file),
+                    });
+                }
+                #[cfg(feature = "video-ffmpeg")]
+                Err(error) if error.code() == "SHINKI_EMU_VIDEO_UNSUPPORTED" => {}
+                Err(error) => return Err(error),
+            }
+        }
+        #[cfg(feature = "video-ffmpeg")]
+        {
+            let ffmpeg_limits = FfmpegStreamLimits {
+                max_encoded_bytes: limits.max_encoded_bytes,
+                max_audio_packet_bytes: limits.max_audio_packet_bytes,
+                max_video_frame_bytes: limits.max_video_frame_bytes,
+                ..FfmpegStreamLimits::default()
+            };
+            return FfmpegDecoder::open_video(file, ffmpeg_limits, audio, limits, stop);
+        }
+        #[cfg(not(feature = "video-ffmpeg"))]
+        Err(CoreError::invalid(
+            "SHINKI_EMU_VIDEO_UNSUPPORTED",
+            "no platform or Rust decoder for this input",
+        ))
+    }
+}
+
+fn source_error(error: std::io::Error) -> CoreError {
+    CoreError::invalid("SHINKI_EMU_VIDEO_SOURCE", error.to_string())
+}
 
 /// Create a private, seekable staging file whose owner removes it on drop.
 /// OHOS has no usable default temporary directory outside the Ability sandbox.
@@ -60,7 +204,57 @@ pub struct VideoDecoderWorker {
     pending: bool,
 }
 impl VideoDecoderWorker {
+    /// Open an encoded resource embedded in a game archive.
+    pub fn open_preferred_bytes(
+        bytes: &[u8],
+        platform: Option<roukaku_platform::PlatformHostClient>,
+        limits: VideoLimits,
+        audio: Option<AudioOutputFormat>,
+    ) -> Result<Self, CoreError> {
+        if bytes.is_empty() || bytes.len() > limits.max_encoded_bytes {
+            return Err(CoreError::invalid(
+                "SHINKI_EMU_VIDEO_SOURCE",
+                "invalid encoded input size",
+            ));
+        }
+        let bytes: Box<[u8]> = bytes.into();
+        Self::open_preferred_file(
+            move |stop| {
+                use std::io::Write;
+                let mut file = stage_movie_file(None, "shinki-video-").map_err(source_error)?;
+                for chunk in bytes.chunks(1024 * 1024) {
+                    if stop.load(Ordering::Acquire) {
+                        return Err(closed());
+                    }
+                    file.write_all(chunk).map_err(source_error)?;
+                }
+                Ok(file)
+            },
+            platform,
+            limits,
+            audio,
+        )
+    }
+
+    /// Prefer the platform service, then the built-in Rust decoder.
+    /// FFmpeg is considered only when built with \`video-ffmpeg\`.
+    pub fn open_preferred_file(
+        source: impl FnOnce(&AtomicBool) -> Result<tempfile::NamedTempFile, CoreError> + Send + 'static,
+        platform: Option<roukaku_platform::PlatformHostClient>,
+        limits: VideoLimits,
+        audio: Option<AudioOutputFormat>,
+    ) -> Result<Self, CoreError> {
+        Self::start(move |stop| {
+            let file = source(stop)?;
+            if stop.load(Ordering::Acquire) {
+                return Err(closed());
+            }
+            FileStream::preferred(file, platform, limits, audio, stop)
+        })
+    }
+
     /// Opening is asynchronous. Poll Opened before requesting a packet or seek.
+    #[cfg(feature = "video-ffmpeg")]
     pub fn open(
         codec: String,
         bytes: Arc<[u8]>,
@@ -69,12 +263,17 @@ impl VideoDecoderWorker {
     ) -> Result<Self, CoreError> {
         Self::start(move |_| {
             FfmpegPlaybackDecoder::open_with_audio_output(&codec, &bytes, limits, audio)
+                .map(|decoder| FileStream {
+                    decoder: Box::new(decoder),
+                    _input: None,
+                })
                 .map_err(decode_error)
         })
     }
 
     /// Prepare an owned encoded file on the decoder thread. The source must
     /// observe cancellation during long reads; no native decoder crosses threads.
+    #[cfg(feature = "video-ffmpeg")]
     pub fn open_file(
         source: impl FnOnce(&AtomicBool) -> Result<tempfile::NamedTempFile, CoreError> + Send + 'static,
         limits: FfmpegStreamLimits,
@@ -85,12 +284,17 @@ impl VideoDecoderWorker {
             if stop.load(Ordering::Acquire) {
                 return Err(closed());
             }
-            FfmpegPlaybackDecoder::open_owned_file(file, limits, audio).map_err(decode_error)
+            FfmpegPlaybackDecoder::open_owned_file(file, limits, audio)
+                .map(|decoder| FileStream {
+                    decoder: Box::new(decoder),
+                    _input: None,
+                })
+                .map_err(decode_error)
         })
     }
 
     fn start(
-        create: impl FnOnce(&AtomicBool) -> Result<FfmpegPlaybackDecoder, CoreError> + Send + 'static,
+        create: impl FnOnce(&AtomicBool) -> Result<FileStream, CoreError> + Send + 'static,
     ) -> Result<Self, CoreError> {
         let (commands, requests) = mpsc::sync_channel(1);
         let (replies, results) = mpsc::sync_channel(1);
@@ -183,6 +387,7 @@ impl Drop for VideoDecoderWorker {
 fn closed() -> CoreError {
     CoreError::invalid("SHINKI_EMU_VIDEO_CLOSED", "decoder channel is closed")
 }
+#[cfg(any(windows, feature = "video-ffmpeg"))]
 fn decode_error(cause: roukaku_media::MediaError) -> CoreError {
     match cause {
         roukaku_media::MediaError::Diagnostics(diagnostics) => diagnostics
@@ -206,7 +411,7 @@ fn decode_error(cause: roukaku_media::MediaError) -> CoreError {
     }
 }
 fn run(
-    create: impl FnOnce(&AtomicBool) -> Result<FfmpegPlaybackDecoder, CoreError>,
+    create: impl FnOnce(&AtomicBool) -> Result<FileStream, CoreError>,
     requests: mpsc::Receiver<Command>,
     replies: mpsc::SyncSender<Result<DecodeCompletion, CoreError>>,
     stop: Arc<AtomicBool>,
@@ -224,7 +429,7 @@ fn run(
     let mut carried = None;
     if !stop.load(Ordering::Acquire)
         && replies
-            .send(Ok(DecodeCompletion::Opened(decoder.playback_config())))
+            .send(Ok(DecodeCompletion::Opened(decoder.decoder.config())))
             .is_ok()
     {
         while let Ok(request) = requests.recv() {
@@ -232,15 +437,19 @@ fn run(
                 break;
             }
             let result = match request {
-                Command::Next { packets, bytes } => {
-                    read_batch(&mut decoder, &mut carried, packets, bytes, &stop)
-                }
+                Command::Next { packets, bytes } => read_batch(
+                    decoder.decoder.as_mut(),
+                    &mut carried,
+                    packets,
+                    bytes,
+                    &stop,
+                ),
                 Command::Seek(position) => {
                     carried = None;
                     decoder
-                        .seek(position)
+                        .decoder
+                        .seek(position, &stop)
                         .map(|generation| DecodeCompletion::Seeked { generation })
-                        .map_err(decode_error)
                 }
             };
             let failed = result.is_err();
@@ -249,11 +458,11 @@ fn run(
             }
         }
     }
-    decoder.cancel().map_err(decode_error)
+    decoder.decoder.close()
 }
 
 fn read_batch(
-    decoder: &mut FfmpegPlaybackDecoder,
+    decoder: &mut dyn Stream,
     carried: &mut Option<DecodedMediaPacket>,
     max_packets: usize,
     max_bytes: usize,
@@ -265,7 +474,7 @@ fn read_batch(
     while packets.len() < max_packets && !stop.load(Ordering::Acquire) {
         let next = match carried.take() {
             Some(packet) => Some(packet),
-            None => decoder.read_next().map_err(decode_error)?,
+            None => decoder.next(stop)?,
         };
         let Some(packet) = next else {
             eof = true;

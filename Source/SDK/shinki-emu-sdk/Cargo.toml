@@ -8,7 +8,8 @@ license.workspace = true
 [features]
 runtime = ["dep:serde", "dep:shinki-emu-abi"]
 gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
-video-ffmpeg = ["dep:roukaku-media", "roukaku-media/ffmpeg-vcpkg", "dep:tempfile", "dep:ffmpeg-next"]
+video = ["dep:roukaku-media", "dep:roukaku-platform", "dep:roukaku-byte-source", "dep:pollster", "dep:symphonia", "dep:plmpeg", "dep:ogg", "dep:oxideav-theora", "dep:tempfile"]
+video-ffmpeg = ["video", "roukaku-media/ffmpeg-vcpkg", "dep:ffmpeg-next"]
 subtitle = ["dep:roukaku-subtitle"]
 audio = ["dep:kira", "dep:symphonia"]
 device-audio = ["runtime", "dep:rubato", "dep:cpal", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:ndk-context"]
@@ -26,9 +27,13 @@ roukaku-platform = { workspace = true, optional = true }
 roukaku-platform-common = { workspace = true, optional = true }
 tracing.workspace = true
 roukaku-media = { workspace = true, optional = true }
+ffmpeg-next = { workspace = true, optional = true }
 roukaku-subtitle = { workspace = true, optional = true }
 kira = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }
+plmpeg = { version = "=0.1.0", optional = true }
+ogg = { version = "0.9.2", optional = true }
+oxideav-theora = { version = "=0.0.13", optional = true }
 rubato = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = "2.0.18"
@@ -73,7 +78,7 @@ required-features = ["video-ffmpeg"]
 
 [[test]]
 name = "video_pcm"
-required-features = ["video-ffmpeg"]
+required-features = ["video"]
 
 [[test]]
 name = "subtitle_scene"

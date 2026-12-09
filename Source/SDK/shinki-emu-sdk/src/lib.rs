@@ -41,7 +41,7 @@ pub use text::{TextOutline, TextScene, TextSceneLayout};
 #[cfg(feature = "image")]
 pub use texture::TextureCache;
 
-#[cfg(feature = "video-ffmpeg")]
+#[cfg(feature = "video")]
 pub mod video;
 
 #[cfg(feature = "subtitle")]
