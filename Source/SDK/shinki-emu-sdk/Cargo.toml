@@ -9,7 +9,6 @@ license.workspace = true
 runtime = ["dep:serde", "dep:shinki-emu-abi"]
 gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
 video = ["dep:roukaku-media", "dep:roukaku-platform", "dep:roukaku-byte-source", "dep:pollster", "dep:symphonia", "dep:plmpeg", "dep:ogg", "dep:oxideav-theora", "dep:tempfile"]
-video-ffmpeg = ["video", "roukaku-media/ffmpeg-vcpkg", "dep:ffmpeg-next"]
 subtitle = ["dep:roukaku-subtitle"]
 audio = ["dep:kira", "dep:symphonia"]
 device-audio = ["runtime", "dep:rubato", "dep:cpal", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:ndk-context"]
@@ -27,7 +26,6 @@ roukaku-platform = { workspace = true, optional = true }
 roukaku-platform-common = { workspace = true, optional = true }
 tracing.workspace = true
 roukaku-media = { workspace = true, optional = true }
-ffmpeg-next = { workspace = true, optional = true }
 roukaku-subtitle = { workspace = true, optional = true }
 kira = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }
@@ -53,7 +51,6 @@ ndk-context = { version = "0.1.1", optional = true }
 
 # Unify the decoder's native linkage with the target's pinned static vcpkg tree.
 [target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))'.dependencies]
-ffmpeg-next = { workspace = true, optional = true, features = ["static"] }
 
 [dev-dependencies]
 tempfile.workspace = true

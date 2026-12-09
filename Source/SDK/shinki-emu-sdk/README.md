@@ -67,7 +67,6 @@ CPAL 的欠载/溢出、设备自动切换、实时调度未获准是非终止�
 Enable `video` and open encoded files using
 `VideoDecoderWorker::open_preferred_file` or
 `VideoDecoderWorker::open_preferred_bytes`. These entry points try the platform
-decoder first and then the Rust decoders. Builds with `video-ffmpeg` can fall
-back to FFmpeg when neither decoder can open the stream. Supply a
+decoder first and then the Rust decoders. Supply a
 `PlatformHostClient` for platforms that deliver decoding through the host.
 Standalone Windows cores can use Media Foundation without a host client.

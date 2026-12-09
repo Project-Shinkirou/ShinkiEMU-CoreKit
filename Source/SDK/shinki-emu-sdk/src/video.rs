@@ -1,10 +1,6 @@
 //! Thread-owned incremental media decode, independent of Engine/VN sessions.
 //! One outstanding operation and a bounded packet batch prevent decoded payload accumulation.
 use crate::CoreError;
-#[cfg(feature = "video-ffmpeg")]
-use roukaku_media::{FfmpegAudioOutputFormat, FfmpegPlaybackDecoder, FfmpegStreamLimits};
-#[cfg(feature = "video-ffmpeg")]
-mod ffmpeg;
 pub use roukaku_media::{
     AudioFramePacket, DecodedMediaPacket, MediaPlaybackConfig, VideoColorMatrix,
     VideoColorMetadata, VideoColorRange, VideoColorTransfer, VideoFramePacket,
@@ -116,13 +112,6 @@ impl FileStream {
                         _input: Some(file),
                     });
                 }
-                #[cfg(feature = "video-ffmpeg")]
-                Err(error) if !stop.load(Ordering::Acquire) => {
-                    tracing::debug!(
-                        code = error.code(),
-                        "Rust video decoder could not open stream"
-                    );
-                }
                 Err(error) => return Err(error),
             }
         }
@@ -134,39 +123,9 @@ impl FileStream {
                         _input: Some(file),
                     });
                 }
-                #[cfg(feature = "video-ffmpeg")]
-                Err(error) if !stop.load(Ordering::Acquire) => {
-                    tracing::debug!(
-                        code = error.code(),
-                        "Rust video decoder could not open stream"
-                    );
-                }
                 Err(error) => return Err(error),
             }
         }
-        #[cfg(feature = "video-ffmpeg")]
-        {
-            let ffmpeg_limits = FfmpegStreamLimits {
-                max_encoded_bytes: limits.max_encoded_bytes,
-                max_audio_packet_bytes: limits.max_audio_packet_bytes,
-                max_video_frame_bytes: limits.max_video_frame_bytes,
-                ..FfmpegStreamLimits::default()
-            };
-            if stop.load(Ordering::Acquire) {
-                return Err(closed());
-            }
-            let audio = audio.map(|format| FfmpegAudioOutputFormat {
-                sample_rate: format.sample_rate,
-                channels: format.channels,
-            });
-            return FfmpegPlaybackDecoder::open_owned_file(file, ffmpeg_limits, audio)
-                .map(|decoder| Self {
-                    decoder: Box::new(decoder),
-                    _input: None,
-                })
-                .map_err(decode_error);
-        }
-        #[cfg(not(feature = "video-ffmpeg"))]
         Err(CoreError::invalid(
             "SHINKI_EMU_VIDEO_UNSUPPORTED",
             "no platform or Rust decoder for this input",
@@ -365,7 +324,7 @@ impl Drop for VideoDecoderWorker {
 fn closed() -> CoreError {
     CoreError::invalid("SHINKI_EMU_VIDEO_CLOSED", "decoder channel is closed")
 }
-#[cfg(any(windows, feature = "video-ffmpeg"))]
+#[cfg(windows)]
 fn decode_error(cause: roukaku_media::MediaError) -> CoreError {
     match cause {
         roukaku_media::MediaError::Diagnostics(diagnostics) => diagnostics

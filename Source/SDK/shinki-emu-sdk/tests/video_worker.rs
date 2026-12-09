@@ -12,12 +12,7 @@ fn worker_open_error_is_reported_and_stops_further_requests() {
     loop {
         match worker.poll() {
             Err(error) => {
-                let expected = if cfg!(feature = "video-ffmpeg") {
-                    "SHINKI_EMU_VIDEO_DECODE"
-                } else {
-                    "SHINKI_EMU_VIDEO_UNSUPPORTED"
-                };
-                assert_eq!(error.code(), expected);
+                assert_eq!(error.code(), "SHINKI_EMU_VIDEO_UNSUPPORTED");
                 break;
             }
             Ok(None) => {
