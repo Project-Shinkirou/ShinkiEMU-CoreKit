@@ -2,17 +2,13 @@
 //! One outstanding operation and a bounded packet batch prevent decoded payload accumulation.
 use crate::CoreError;
 #[cfg(feature = "video-ffmpeg")]
-use roukaku_media::FfmpegPlaybackDecoder;
+use roukaku_media::{FfmpegAudioOutputFormat, FfmpegPlaybackDecoder, FfmpegStreamLimits};
 #[cfg(feature = "video-ffmpeg")]
 mod ffmpeg;
-#[cfg(feature = "video-ffmpeg")]
-use ffmpeg::FfmpegDecoder;
 pub use roukaku_media::{
     AudioFramePacket, DecodedMediaPacket, MediaPlaybackConfig, VideoColorMatrix,
     VideoColorMetadata, VideoColorRange, VideoColorTransfer, VideoFramePacket,
 };
-#[cfg(feature = "video-ffmpeg")]
-pub use roukaku_media::{FfmpegAudioOutputFormat, FfmpegStreamLimits};
 mod audio_stream;
 mod native;
 mod pcm;
@@ -88,10 +84,10 @@ impl FileStream {
             .map_err(source_error)?;
         let is_ps = prefix.starts_with(&[0, 0, 1, 0xba]);
         let is_ogg = prefix.starts_with(b"OggS");
-        // MPEG-1 Program Stream support varies by platform. Use the
-        // portable demuxer and decoder for this legacy container.
         let codec = if is_ps {
-            None
+            Some("mpeg")
+        } else if is_ogg {
+            Some("ogg")
         } else if &prefix[4..8] == b"ftyp" {
             Some("mp4")
         } else if prefix.starts_with(b"RIFF") && &prefix[8..12] == b"AVI " {
@@ -121,7 +117,12 @@ impl FileStream {
                     });
                 }
                 #[cfg(feature = "video-ffmpeg")]
-                Err(error) if error.code() == "SHINKI_EMU_VIDEO_UNSUPPORTED" => {}
+                Err(error) if !stop.load(Ordering::Acquire) => {
+                    tracing::debug!(
+                        code = error.code(),
+                        "Rust video decoder could not open stream"
+                    );
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -134,7 +135,12 @@ impl FileStream {
                     });
                 }
                 #[cfg(feature = "video-ffmpeg")]
-                Err(error) if error.code() == "SHINKI_EMU_VIDEO_UNSUPPORTED" => {}
+                Err(error) if !stop.load(Ordering::Acquire) => {
+                    tracing::debug!(
+                        code = error.code(),
+                        "Rust video decoder could not open stream"
+                    );
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -146,7 +152,19 @@ impl FileStream {
                 max_video_frame_bytes: limits.max_video_frame_bytes,
                 ..FfmpegStreamLimits::default()
             };
-            return FfmpegDecoder::open_video(file, ffmpeg_limits, audio, limits, stop);
+            if stop.load(Ordering::Acquire) {
+                return Err(closed());
+            }
+            let audio = audio.map(|format| FfmpegAudioOutputFormat {
+                sample_rate: format.sample_rate,
+                channels: format.channels,
+            });
+            return FfmpegPlaybackDecoder::open_owned_file(file, ffmpeg_limits, audio)
+                .map(|decoder| Self {
+                    decoder: Box::new(decoder),
+                    _input: None,
+                })
+                .map_err(decode_error);
         }
         #[cfg(not(feature = "video-ffmpeg"))]
         Err(CoreError::invalid(
@@ -250,46 +268,6 @@ impl VideoDecoderWorker {
                 return Err(closed());
             }
             FileStream::preferred(file, platform, limits, audio, stop)
-        })
-    }
-
-    /// Opening is asynchronous. Poll Opened before requesting a packet or seek.
-    #[cfg(feature = "video-ffmpeg")]
-    pub fn open(
-        codec: String,
-        bytes: Arc<[u8]>,
-        limits: FfmpegStreamLimits,
-        audio: Option<FfmpegAudioOutputFormat>,
-    ) -> Result<Self, CoreError> {
-        Self::start(move |_| {
-            FfmpegPlaybackDecoder::open_with_audio_output(&codec, &bytes, limits, audio)
-                .map(|decoder| FileStream {
-                    decoder: Box::new(decoder),
-                    _input: None,
-                })
-                .map_err(decode_error)
-        })
-    }
-
-    /// Prepare an owned encoded file on the decoder thread. The source must
-    /// observe cancellation during long reads; no native decoder crosses threads.
-    #[cfg(feature = "video-ffmpeg")]
-    pub fn open_file(
-        source: impl FnOnce(&AtomicBool) -> Result<tempfile::NamedTempFile, CoreError> + Send + 'static,
-        limits: FfmpegStreamLimits,
-        audio: Option<FfmpegAudioOutputFormat>,
-    ) -> Result<Self, CoreError> {
-        Self::start(move |stop| {
-            let file = source(stop)?;
-            if stop.load(Ordering::Acquire) {
-                return Err(closed());
-            }
-            FfmpegPlaybackDecoder::open_owned_file(file, limits, audio)
-                .map(|decoder| FileStream {
-                    decoder: Box::new(decoder),
-                    _input: None,
-                })
-                .map_err(decode_error)
         })
     }
 

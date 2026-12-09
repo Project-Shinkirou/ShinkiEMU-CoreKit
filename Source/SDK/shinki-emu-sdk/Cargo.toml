@@ -74,7 +74,7 @@ required-features = ["archive"]
 
 [[test]]
 name = "video_worker"
-required-features = ["video-ffmpeg"]
+required-features = ["video"]
 
 [[test]]
 name = "video_pcm"

@@ -61,3 +61,13 @@ CPAL 的欠载/溢出、设备自动切换、实时调度未获准是非终止�
 `NativeAudioOutput::progress()` 返回 `NativeAudioProgress`，单位是 48 kHz 来源帧。`accepted_frames` 累计每次返回 `Ok(Some(_))` 的 `write`。`played_frames` 取设备队列已消费的样本，减去 CPAL 回调报告的输出延迟和重采样器延迟，再换算回 48 kHz；欠载补出的静音不计入。该值单调不减，且不超过 `accepted_frames`。核心用它推进声道位置和影片时钟；设备故障仍通过 `check()` 得到。`progress_reader()` 返回 `NativeAudioProgressReader`（`Clone + Send + Sync`），它的 `progress()` 与输出共享同一水位线，适合由 VM 线程在音频线程阻塞于 `write` 或空闲时读取；输出关闭后读取器停在最后的值。
 
 `flush()` 代为补入静音，直到调用前已接收的每一帧都能被播放（考虑重采样延迟、未满的块和最近一次回调的输出延迟），补入的静音计入 `accepted_frames`，时间轴因此保持连续；设备线程空闲前调用一次即可。停止标志置位时返回 `Ok(None)`。
+
+### Video decoder selection
+
+Enable `video` and open encoded files using
+`VideoDecoderWorker::open_preferred_file` or
+`VideoDecoderWorker::open_preferred_bytes`. These entry points try the platform
+decoder first and then the Rust decoders. Builds with `video-ffmpeg` can fall
+back to FFmpeg when neither decoder can open the stream. Supply a
+`PlatformHostClient` for platforms that deliver decoding through the host.
+Standalone Windows cores can use Media Foundation without a host client.

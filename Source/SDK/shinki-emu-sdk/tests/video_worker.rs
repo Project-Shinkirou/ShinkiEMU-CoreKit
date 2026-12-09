@@ -5,18 +5,19 @@ use std::{
 };
 #[test]
 fn worker_open_error_is_reported_and_stops_further_requests() {
-    let mut worker = VideoDecoderWorker::open(
-        "mp4".into(),
-        Arc::from([1u8, 2, 3]),
-        FfmpegStreamLimits::default(),
-        None,
-    )
-    .unwrap();
+    let mut worker =
+        VideoDecoderWorker::open_preferred_bytes(&[1u8, 2, 3], None, VideoLimits::default(), None)
+            .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match worker.poll() {
             Err(error) => {
-                assert_eq!(error.code(), "SHINKI_EMU_VIDEO_DECODE");
+                let expected = if cfg!(feature = "video-ffmpeg") {
+                    "SHINKI_EMU_VIDEO_DECODE"
+                } else {
+                    "SHINKI_EMU_VIDEO_UNSUPPORTED"
+                };
+                assert_eq!(error.code(), expected);
                 break;
             }
             Ok(None) => {
@@ -39,7 +40,7 @@ fn cancelling_file_preparation_joins_and_removes_partial_source() {
     let observed = Arc::new(AtomicBool::new(false));
     let cancellation = observed.clone();
     let (created, path) = std::sync::mpsc::sync_channel(1);
-    let worker = VideoDecoderWorker::open_file(
+    let worker = VideoDecoderWorker::open_preferred_file(
         move |stop| {
             let mut file = tempfile::NamedTempFile::new().unwrap();
             file.write_all(b"partial encoded source").unwrap();
@@ -51,7 +52,8 @@ fn cancelling_file_preparation_joins_and_removes_partial_source() {
             cancellation.store(stop.load(Ordering::Acquire), Ordering::Release);
             Ok(file)
         },
-        FfmpegStreamLimits::default(),
+        None,
+        VideoLimits::default(),
         None,
     )
     .unwrap();
