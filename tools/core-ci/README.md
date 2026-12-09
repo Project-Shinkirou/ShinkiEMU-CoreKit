@@ -45,7 +45,7 @@ Use the producer's exact approved SemVer. `--version` has no default.
 
 Use a Windows x64 runner with DevEco Studio and the OpenHarmony 5.0.5 native
 SDK (API 17), Visual Studio C++ Build Tools and Windows SDK for host tools,
-Git/Git LFS, Python 3.11+, Rust 1.99.1 with the selected OHOS target, and
+Git/Git LFS, Python 3.11+, Rust stable with the selected OHOS target, and
 `cargo-about 0.9.3` on `PATH`. The SDK must include its LLVM toolchain, sysroot,
 CMake/Ninja, redistributable `libc++_shared.so` and notices. Allow the producer's
 locked Cargo and vcpkg dependencies to resolve from their pinned sources or
@@ -57,14 +57,14 @@ Open the **x64 Native Tools Command Prompt for VS**, then launch
 native Windows Python and DevEco tools from that shell. The path pair below must
 be two sibling checkouts: the exact owning producer with the HTTPS `origin`
 declared in `.shinki/core.toml` (an optional `.git` suffix is accepted), and a clean
-`CoreKit` at `58d00070ebe02030de1cde9e3d91abd696201067` with LFS files present.
+`CoreKit` at `480d8e1b53c7653402967d7f764bd5b935807f52` with LFS files present.
 The producer Cargo manifests resolve their ABI, SDK and native recipes through
 `../CoreKit`; run the launcher from the checkout that contains it and leave the
 pinned sibling at the tooling revision.
 
 ```bash
 export OHOS_SDK_NATIVE='D:/Huawei/DevEco Studio/sdk/default/openharmony/native'
-export RUSTUP_TOOLCHAIN=1.99.1
+export RUSTUP_TOOLCHAIN=stable
 root='E:/shinki-ohos'
 corekit="$root/CoreKit"
 target=aarch64-unknown-linux-ohos
