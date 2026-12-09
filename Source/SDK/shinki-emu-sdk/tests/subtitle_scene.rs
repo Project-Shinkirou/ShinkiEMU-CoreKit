@@ -210,3 +210,30 @@ fn dropping_and_reopening_renderer_starts_with_new_mask_residency() {
         scene.release_resources(&mut commands);
     }
 }
+
+#[test]
+fn subtitle_rendering_requires_supplied_fonts_and_glyphs() {
+    use shinki_emu_sdk::subtitle::{AssRenderer, ErrorKind};
+
+    let absent = ass("Public").replace("Noto Sans JP Thin", "Arial");
+    let mut renderer = AssRenderer::new(absent.as_bytes(), &fonts()).unwrap();
+    assert_eq!(
+        renderer
+            .render(0, (640, 360), (640, 360))
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::MissingFont,
+    );
+
+    let absent = ass("Public \u{10ffff}");
+    let mut renderer = AssRenderer::new(absent.as_bytes(), &fonts()).unwrap();
+    assert_eq!(
+        renderer
+            .render(0, (640, 360), (640, 360))
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::MissingGlyph,
+    );
+}

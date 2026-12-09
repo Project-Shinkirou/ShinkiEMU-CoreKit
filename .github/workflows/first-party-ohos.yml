@@ -34,7 +34,7 @@ jobs:
       CORE_KIND: ${{ inputs.kind }}
       CORE_VERSION: ${{ inputs.version }}
       OHOS_SDK_NATIVE: ${{ vars.OHOS_SDK_NATIVE }}
-      RUSTUP_TOOLCHAIN: '1.99.1'
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v7
         with:

@@ -107,24 +107,31 @@ impl BitmapRun<'_> {
 
 struct PrivateFonts {
     provider: AttachedFontProvider,
-    missing: Cell<bool>,
-    aliases: std::collections::HashMap<String, String>,
+    failure: Cell<Option<ErrorKind>>,
 }
 
 impl FontProvider for PrivateFonts {
     fn resolve(&self, query: &FontQuery) -> FontMatch {
-        let mut font = self.provider.resolve(query);
+        let font = self.provider.resolve(query);
         if font.path.is_none() {
-            if let Some(family) = self.aliases.get(&query.family.to_lowercase()) {
-                let mut alias = query.clone();
-                alias.family.clone_from(family);
-                font = self.provider.resolve(&alias);
-            }
-        }
-        if font.path.is_none() {
-            self.missing.set(true);
+            self.failure.set(Some(ErrorKind::MissingFont));
         }
         font
+    }
+
+    fn resolve_for_text(&self, query: &FontQuery, text: &str) -> FontMatch {
+        let font = self.provider.resolve_for_text(query, text);
+        if font.path.is_some() {
+            return font;
+        }
+
+        // Prevent rassa from searching system fonts for an uncovered cluster.
+        // Render rejects this frame before exposing any of the resulting masks.
+        let private_font = self.resolve(query);
+        if private_font.path.is_some() {
+            self.failure.set(Some(ErrorKind::MissingGlyph));
+        }
+        private_font
     }
 }
 
@@ -156,7 +163,6 @@ impl AssRenderer {
             .map_err(|_| SubtitleError::new(ErrorKind::Input, Stage::Parse))?;
         track.attachments.clear();
         let matrix = YcbcrMatrix::from_native(track.ycbcr_matrix as i32)?;
-        let mut aliases = std::collections::HashMap::new();
         let attachments = fonts
             .iter()
             .enumerate()
@@ -164,28 +170,8 @@ impl AssRenderer {
                 if font.name.is_empty() || font.name.contains('\0') || font.bytes.is_empty() {
                     return Err(SubtitleError::new(ErrorKind::Input, Stage::Fonts));
                 }
-                let face = ttf_parser::Face::parse(&font.bytes, 0)
+                ttf_parser::Face::parse(&font.bytes, 0)
                     .map_err(|_| SubtitleError::new(ErrorKind::Input, Stage::Fonts))?;
-                use ttf_parser::name_id::{
-                    FAMILY, FULL_NAME, POST_SCRIPT_NAME, TYPOGRAPHIC_FAMILY,
-                };
-                let names = |id| {
-                    face.names().into_iter().filter_map(move |name| {
-                        (name.name_id == id).then(|| name.to_string()).flatten()
-                    })
-                };
-                let family = names(TYPOGRAPHIC_FAMILY)
-                    .next()
-                    .or_else(|| names(FAMILY).next())
-                    .ok_or(SubtitleError::new(ErrorKind::Input, Stage::Fonts))?;
-                for alias in names(FAMILY)
-                    .chain(names(FULL_NAME))
-                    .chain(names(POST_SCRIPT_NAME))
-                {
-                    aliases
-                        .entry(alias.to_lowercase())
-                        .or_insert_with(|| family.clone());
-                }
                 Ok(FontAttachment {
                     name: format!("font-{index}.ttf"),
                     data: font.bytes.to_vec(),
@@ -214,8 +200,7 @@ impl AssRenderer {
             renderer: rassa_render::RenderEngine::new(),
             fonts: PrivateFonts {
                 provider,
-                missing: Cell::new(false),
-                aliases,
+                failure: Cell::new(None),
             },
             _font_directory: font_directory,
             matrix,
@@ -239,15 +224,15 @@ impl AssRenderer {
             let mut config = rassa_render::default_renderer_config(&self.track);
             config.frame = raster;
             config.storage = storage;
-            self.fonts.missing.set(false);
+            self.fonts.failure.set(None);
             let mut planes = self.renderer.render_frame_with_provider_and_config(
                 &self.track,
                 &self.fonts,
                 timestamp,
                 &config,
             );
-            if self.fonts.missing.get() {
-                return Err(SubtitleError::new(ErrorKind::MissingFont, Stage::Render));
+            if let Some(kind) = self.fonts.failure.get() {
+                return Err(SubtitleError::new(kind, Stage::Render));
             }
             planes.retain(|plane| plane.size.width > 0 && plane.size.height > 0);
             let mut mask_bytes = 0usize;

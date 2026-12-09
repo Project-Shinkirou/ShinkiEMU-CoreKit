@@ -1,8 +1,8 @@
 use crate::CoreError;
+use crate::subtitle::{AssRenderer, FontData, FrameChange, VideoColorSpace};
 use roukaku_media_core::{
     BlendMode, GlyphBitmap, GlyphBitmapFormat, GlyphInstance, RectI, SceneCommand,
 };
-use crate::subtitle::{AssRenderer, FontData, FrameChange, VideoColorSpace};
 use std::sync::Arc;
 
 /// Owner-thread ASS renderer with retained GPU masks. No video pixels pass through it.
@@ -16,11 +16,21 @@ pub struct AssScene {
 }
 impl AssScene {
     pub fn new(namespace: String, ass_utf8: &[u8], fonts: &[FontData]) -> Result<Self, CoreError> {
+        Self::with_cache_directory(namespace, ass_utf8, fonts, None)
+    }
+
+    pub fn with_cache_directory(
+        namespace: String,
+        ass_utf8: &[u8],
+        fonts: &[FontData],
+        cache_directory: Option<&std::path::Path>,
+    ) -> Result<Self, CoreError> {
         if namespace.is_empty() || namespace.len() > 256 {
             return Err(failed());
         }
         Ok(Self {
-            renderer: AssRenderer::new(ass_utf8, fonts).map_err(subtitle_error)?,
+            renderer: AssRenderer::with_cache_directory(ass_utf8, fonts, cache_directory)
+                .map_err(subtitle_error)?,
             namespace,
             masks: Vec::new(),
             draws: Vec::new(),
