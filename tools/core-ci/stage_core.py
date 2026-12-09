@@ -39,6 +39,10 @@ PLATFORMS = {
     "aarch64-linux-android": "android-aarch64",
     "x86_64-linux-android": "android-x86_64",
 }
+SIGNED_RELEASE_PLATFORMS = {
+    "aarch64-apple-ios": "ios-aarch64",
+    "aarch64-unknown-linux-ohos": "ohos-aarch64",
+}
 # Public platform libraries are provided by the device, not redistributed.
 ANDROID_SYSTEM = frozenset("""
     libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv1_CM.so
@@ -61,6 +65,30 @@ MAX_MANIFEST = 1024 * 1024
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXTRACTED = 2 * 1024 * 1024 * 1024
 MAX_ENTRIES = 8192
+
+
+def write_release_zip(directory, output, manifest, manifest_bytes, origin, report, closure):
+    """Write the catalog ZIP and receipt for an already checked payload."""
+    target = origin["target"]
+    platform = (PLATFORMS | SIGNED_RELEASE_PLATFORMS)[target]
+    plugin = manifest["plugin_id"]
+    version = manifest["version"]
+    slug = plugin.lower().replace(".", "-").replace("_", "-")
+    name = f"shinki-emu-core-{slug}-{version}-{platform}.zip"
+    archive = output / name
+    names = sorted(["core.json", *(file["path"] for file in manifest["files"])])
+    require(sum((directory / name).stat().st_size for name in names) <= MAX_EXTRACTED,
+            "package exceeds extraction bounds")
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=False) as zip_file:
+        for member in names:
+            zip_file.write(directory / member, member)
+    size = archive.stat().st_size
+    require(size <= MAX_ARCHIVE, "ZIP exceeds catalog package bounds")
+    (output / "core.json").write_bytes(manifest_bytes)
+    receipt = {**origin, "plugin_id": plugin, "version": version,
+               "core_build_sha256": digest(report), "closure_sha256": digest(closure),
+               "archive": {"name": name, "size": size, "sha256": digest(archive)}}
+    (output / "receipt.json").write_bytes(json_bytes(receipt))
 
 
 def require(condition, message):
@@ -543,23 +571,8 @@ def stage(args):
         if args.mode == "signed-input":
             (directory / "origin.json").write_bytes(json_bytes(origin))
         else:
-            platform = PLATFORMS[args.target]
-            slug = args.plugin_id.lower().replace(".", "-").replace("_", "-")
-            name = f"shinki-emu-core-{slug}-{version}-{platform}.zip"
-            archive = stage_dir / name
-            names = sorted(["core.json", *(file["path"] for file in files)])
-            require(sum((directory / name).stat().st_size for name in names) <= MAX_EXTRACTED,
-                    "package exceeds extraction bounds")
-            with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=False) as zip_file:
-                for member in names:
-                    zip_file.write(directory / member, member)
-            size = archive.stat().st_size
-            require(size <= MAX_ARCHIVE, "ZIP exceeds catalog package bounds")
-            (stage_dir / "core.json").write_bytes(manifest_bytes)
-            receipt = {**origin, "plugin_id": args.plugin_id, "version": version,
-                       "core_build_sha256": digest(report_path), "closure_sha256": digest(args.closure.absolute()),
-                       "archive": {"name": name, "size": size, "sha256": digest(archive)}}
-            (stage_dir / "receipt.json").write_bytes(json_bytes(receipt))
+            write_release_zip(directory, stage_dir, manifest, manifest_bytes, origin,
+                              report_path, args.closure.absolute())
         # Reserve the destination only once the entire artifact is assembled.
         out.mkdir()
         for item in stage_dir.iterdir():

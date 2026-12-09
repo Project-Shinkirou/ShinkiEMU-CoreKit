@@ -8,13 +8,17 @@ from pathlib import Path
 import subprocess
 import sys
 
-from stage_core import COMMIT, OHOS, checked_source, exact, git, ohos_spec, product_spec, product_version, require
+from stage_core import (
+    COMMIT, OHOS, checked_source, exact, git, json_doc, ohos_spec, plain,
+    product_spec, product_version, require,
+)
 
 
 MINIMUM_TOOLKIT = "58d00070ebe02030de1cde9e3d91abd696201067"
 
 
-def build_plan(spec, ohos, target, version, source, commit, sdk, out, closure_tool, corekit_rev):
+def build_plan(spec, ohos, target, version, source, commit, sdk, out, closure_tool,
+               corekit_rev, release_zip=False):
     corekit = (source.parent / "CoreKit").resolve()
     tools = Path(__file__).resolve().parent
     llvm = target.replace("-unknown-", "-")
@@ -57,7 +61,7 @@ def build_plan(spec, ohos, target, version, source, commit, sdk, out, closure_to
     composition = ["--plugin-id", plugin, "--target", target, "--mode", "signed-input"]
     common = ["--source", str(source), "--producer", producer, "--library-package", package,
               "--cargo-messages", str(cargo_messages), *composition]
-    return {
+    plan = {
         "cwd": str(source),
         "corekit": str(corekit),
         "corekit_rev": corekit_rev,
@@ -77,6 +81,23 @@ def build_plan(spec, ohos, target, version, source, commit, sdk, out, closure_to
         "repo": repo,
         "staged_input": str(artifact / target / plugin),
     }
+    if release_zip:
+        hook = source / ".shinki/release-source.py"
+        if hook.exists():
+            plan["commands"]["release_source"] = [
+                sys.executable, "-B", str(plain(hook, file=True)),
+                "--target", target, "--corekit", str(corekit),
+                "--cargo-messages", str(cargo_messages), "--closure", str(closure),
+            ]
+        plan["commands"]["archive"] = [
+            sys.executable, "-B", str(tools / "archive_signed_input.py"),
+            "--source", str(source), "--producer", producer, "--library-package", package,
+            "--plugin-id", plugin, "--target", target, "--stage", str(artifact),
+            "--cargo-messages", str(cargo_messages), "--closure", str(closure),
+            "--output", str(out / "release-zip"),
+        ]
+        plan["llvm_nm"] = str(bin_dir / f"llvm-nm{exe}")
+    return plan
 
 
 def build(out, plan, workflow_target):
@@ -100,8 +121,19 @@ def build(out, plan, workflow_target):
         subprocess.run(commands["cargo"], cwd=source, env=env, stdout=messages, stderr=log, check=True)
     with (out / "closure.log").open("wb") as log:
         subprocess.run(commands["closure"], cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    if "release_source" in commands:
+        subprocess.run(commands["release_source"], cwd=source, env=env, check=True)
     for step in ("stage", "verify"):
         subprocess.run(commands[step], cwd=source, env=env, check=True)
+    if "archive" in commands:
+        payload = Path(plan["staged_input"])
+        library = payload / json_doc(payload / "core.json")["library"]
+        exports = subprocess.check_output(
+            [plan["llvm_nm"], "--dynamic", "--defined-only", str(library)], text=True, env=env,
+        )
+        require(any(line.split()[-2:] == ["T", "shinki_emu_query"] for line in exports.splitlines()),
+                "missing OpenHarmony shinki_emu_query export")
+        subprocess.run(commands["archive"], cwd=source, env=env, check=True)
     print(plan["staged_input"])
 
 
@@ -116,6 +148,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="new private build and staging directory")
     parser.add_argument("--closure-tool", type=Path, required=True, help="host resolver built from the pinned CoreKit")
     parser.add_argument("--corekit-rev", default=MINIMUM_TOOLKIT, help="exact sibling CoreKit SHA used to build the host resolver")
+    parser.add_argument("--release-zip", action="store_true", help="also archive the verified input for public release")
     parser.add_argument("--dry-run", action="store_true", help="print the command plan without writing or probing the SDK")
     args = parser.parse_args()
     sdk = os.environ.get("OHOS_SDK_NATIVE")
@@ -137,7 +170,8 @@ def main():
         require(target in ohos["targets"], "requested OpenHarmony row is not declared by the producer")
         version = product_version(args.version)
         plan = build_plan(spec, ohos, target, version, source, commit, Path(sdk).resolve(),
-                          out, args.closure_tool.resolve(), exact(COMMIT, args.corekit_rev, "CoreKit commit"))
+                          out, args.closure_tool.resolve(),
+                          exact(COMMIT, args.corekit_rev, "CoreKit commit"), args.release_zip)
         if args.dry_run:
             print(json.dumps(plan, indent=2))
         else:

@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -126,6 +127,21 @@ class RuntimeContract(unittest.TestCase):
                     else:
                         verify_signed_input(out, plugin, target)
                         data = (out / target / plugin / "core.json").read_bytes()
+                        # The workflow runs from producer/ and supplies relative paths.
+                        prefix = Path("..") / target
+                        subprocess.run([
+                            sys.executable, "-B", str(Path(__file__).with_name("archive_signed_input.py").resolve()),
+                            "--source", ".", "--stage", str(prefix / out.name),
+                            "--cargo-messages", str(prefix / log.name),
+                            "--closure", str(prefix / closure.name), "--output", str(prefix / "release"),
+                            "--target", target, "--plugin-id", plugin, "--producer", package,
+                            "--library-package", package,
+                        ], cwd=source, check=True)
+                        release = work / "release"
+                        verify_standalone(release, plugin, target)
+                        with zipfile.ZipFile(next(release.glob("*.zip"))) as archive:
+                            self.assertEqual(archive.read("core.json"), data)
+                            self.assertNotIn("origin.json", archive.namelist())
                     manifest = json.loads(data)
                     self.assertEqual(manifest["schema"], SCHEMA_V2)
                     self.assertEqual(manifest["runtime"]["target"], target)

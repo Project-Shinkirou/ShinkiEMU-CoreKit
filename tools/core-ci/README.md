@@ -103,7 +103,9 @@ Manager composition input lock review.
 Keep the staged files on the runner by default. HAP assembly, signing, and
 publication are separate.
 
-The reusable `first-party-ohos.yml` workflow selects the producer's one CI row. It runs only by manual dispatch from the owning repository's `main`; a public repository needs branch protection. The Windows x64 self-hosted runner labeled `shinki-ohos` must provide the DevEco native SDK and the `OHOS_SDK_NATIVE` repository variable. Restrict access to that runner to the authorized producer repositories in GitHub. Only a private producer can retain the inputs as an Actions artifact, and only when explicitly requested. The workflow does not assemble or sign the HAP.
+`first-party-ohos.yml` selects the producer's one workflow row. Owner release tags use a hosted Windows runner with a pinned HarmonyOS command-line SDK and upload a verified release ZIP. A manually dispatched build from the owner's `main` retains the private DevEco runner and requires either a private repository or branch protection. Private producers can explicitly upload the composition input. The workflow does not assemble or sign the HAP.
+
+Use `archive_signed_input.py` for public iOS device and OpenHarmony ZIPs. It verifies the composition input and checks it against the locked Cargo build and native closure. The reusable `core-publish.yml` accepts these alongside the standalone desktop and Android receipts. A producer that needs additional corresponding source for OpenHarmony may supply `.shinki/release-source.py`, called with `--target`, `--corekit`, `--cargo-messages`, and `--closure` before staging. The hook can add reviewed license and source files to the closure.
 
 ### Closure JSON
 

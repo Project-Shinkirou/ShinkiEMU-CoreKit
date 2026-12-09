@@ -9,7 +9,7 @@ from urllib.parse import quote
 import zipfile
 
 from core_runtime import SCHEMA_V2
-from stage_core import COMMIT, PLATFORMS, canonical_version, checked_source
+from stage_core import COMMIT, PLATFORMS, SIGNED_RELEASE_PLATFORMS, canonical_version, checked_source
 from stage_core import exact, json_doc, plain, product_version, repo_parts, require
 from stage_core import SCHEMA, tracked_runtime
 from verify_core_asset import verify_standalone
@@ -73,7 +73,8 @@ def validate(args):
     attribution = source / args.attribution if args.attribution else None
     tag = args.tag
     matrix = json.loads(args.targets)
-    require(type(matrix) is list and matrix and len(matrix) == len(set(matrix)) and set(matrix) <= PLATFORMS.keys(),
+    release_targets = PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys()
+    require(type(matrix) is list and matrix and len(matrix) == len(set(matrix)) and set(matrix) <= release_targets,
             "expected a nonempty standalone target list without duplicates")
     identity, targets, uploads = None, set(), {}
     for directory in args.artifacts:
@@ -98,6 +99,8 @@ def validate(args):
         uploads[filename] = (root / filename, receipt["archive"])
     require(targets == set(matrix), f"missing target(s): {', '.join(sorted(set(matrix) - targets))}")
     version, fork = identity
+    require(fork is None or targets <= PLATFORMS.keys(),
+            "only first-party producers may publish signed-host inputs")
     product = fork is None
     expected_version, expected_fork, _ = canonical_version(
         source, args.repo, commit, args.plugin_id, version if product else None, attribution)
