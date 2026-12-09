@@ -13,6 +13,7 @@ mod core;
 #[cfg(feature = "diagnostic-bridge")]
 pub mod diagnostic_bridge;
 mod gpu_scene;
+mod presentation;
 mod lease;
 mod module_owner;
 mod patch_transform;
@@ -23,6 +24,7 @@ pub use android_context::*;
 pub use config::*;
 pub use core::*;
 pub use gpu_scene::*;
+pub use presentation::*;
 pub use lease::*;
 pub use module_owner::*;
 pub use patch_transform::*;

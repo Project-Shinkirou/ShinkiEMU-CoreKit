@@ -1173,6 +1173,39 @@ typedef struct ShinkiEmuPatchTransformV1 {
                                struct ShinkiEmuError *error);
 } ShinkiEmuPatchTransformV1;
 
+/**
+ * Timing relative to the call, in nanoseconds. A zero refresh period means
+ * no display estimate. A zero minimum interval means no explicit limit.
+ * A default hint clears host pacing. Hints apply only to game rendering.
+ */
+typedef struct ShinkiEmuFramePacingHint {
+  uint64_t next_refresh_in_ns;
+  uint64_t refresh_period_ns;
+  uint64_t minimum_interval_ns;
+} ShinkiEmuFramePacingHint;
+
+/**
+ * The host calls on its serialized session owner. The core copies the hint
+ * and returns without waiting for its render thread or a refresh. Each hint
+ * replaces the prior one for that session.
+ */
+typedef struct ShinkiEmuFramePacingV1 {
+  struct ShinkiEmuHeader header;
+  ShinkiEmuStatus (*update)(ShinkiEmuSession session, struct ShinkiEmuFramePacingHint hint);
+} ShinkiEmuFramePacingV1;
+
+/**
+ * The host submits nonzero extents within the core's declared render range.
+ * The call runs on the serialized session owner and queues the latest
+ * request without waiting for allocation or rendering. OK accepts the
+ * request. The resulting frame reports its actual extent through the
+ * existing frame surface fields.
+ */
+typedef struct ShinkiEmuDynamicRenderExtentV1 {
+  struct ShinkiEmuHeader header;
+  ShinkiEmuStatus (*request)(ShinkiEmuSession session, struct ShinkiEmuExtent extent);
+} ShinkiEmuDynamicRenderExtentV1;
+
 #define ShinkiEmuOK 0
 
 #define ShinkiEmuUNSUPPORTED 1
