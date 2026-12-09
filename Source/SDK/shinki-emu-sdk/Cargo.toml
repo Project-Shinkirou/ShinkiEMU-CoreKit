@@ -31,7 +31,7 @@ kira = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }
 rubato = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-thiserror.workspace = true
+thiserror = "2.0.18"
 roukaku-byte-source = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
