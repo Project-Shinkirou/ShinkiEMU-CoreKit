@@ -14,6 +14,8 @@ C and C++ consumers use `Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h`. 
 
 `shinki.emu.patch_transform` v1 is an optional `CoreApi.extension`: the host passes one resource and JSON parameters, and the selected core emits bytes to a host-owned sink. It does not open a game session, access game paths or grant a recipe filesystem privileges.
 
+Explicit pause is optional. Query `shinki.emu.session_pause` version 1 and call `SessionPauseV1.set_paused` on the owner thread. Without the extension, hosts must leave the session running. Window visibility, focus and suspension remain independent lifecycle events. ABI v3 retains control IDs 1 and 2 for binary compatibility.
+
 ## Consuming CoreKit
 
 Cargo consumers pin the ABI, SDK and associated runtime helpers to one commit of `https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit`. When using RoukakuEngine directly, use the same Engine revision as the CoreKit workspace (`794891a13f4daae32046871cba5fa4ca3e3b87db` at extraction) so that shared Rust types and native link producers resolve to one source.

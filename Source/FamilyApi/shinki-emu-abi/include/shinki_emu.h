@@ -124,6 +124,9 @@
 
 #define ShinkiEmuBUTTON_MIDDLE 3
 
+/**
+ * Reserved legacy control IDs. New hosts use SessionPauseV1 for explicit pause and resume.
+ */
 #define ShinkiEmuCONTROL_PAUSE 1
 
 #define ShinkiEmuCONTROL_RESUME 2
@@ -344,6 +347,8 @@
 #define ShinkiEmuMENU_ICON_BACKLOG 7
 
 #define ShinkiEmuMENU_ICON_SETTINGS 8
+
+#define ShinkiEmuSESSION_PAUSE_VERSION 1
 
 #define ShinkiEmuSURFACE_CPU 1
 
@@ -1117,6 +1122,19 @@ typedef struct ShinkiEmuSessionMenuApi {
   const struct ShinkiEmuSessionMenuItem *items;
   size_t count;
 } ShinkiEmuSessionMenuApi;
+
+/**
+ * Optional owner-thread request for an explicit session pause. The table lives
+ * for the module lifetime. A successful request may be queued. Observe the
+ * session state for completion. Window lifecycle notifications are independent.
+ */
+typedef struct ShinkiEmuSessionPauseV1 {
+  struct ShinkiEmuHeader header;
+  /**
+   * 1 requests pause, 0 requests resume. Reject all other values.
+   */
+  ShinkiEmuStatus (*set_paused)(ShinkiEmuSession, uint32_t, struct ShinkiEmuError*);
+} ShinkiEmuSessionPauseV1;
 
 /**
  * Additional picker behavior for one declared path field. Each field ID

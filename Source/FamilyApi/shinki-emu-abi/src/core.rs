@@ -270,6 +270,7 @@ pub struct InputEvent {
 pub const BUTTON_PRIMARY: u32 = 1;
 pub const BUTTON_SECONDARY: u32 = 2;
 pub const BUTTON_MIDDLE: u32 = 3;
+/// Reserved legacy control IDs. New hosts use SessionPauseV1 for explicit pause and resume.
 pub const CONTROL_PAUSE: u32 = 1;
 pub const CONTROL_RESUME: u32 = 2;
 pub const CONTROL_RETRY: u32 = 3;

@@ -19,6 +19,7 @@ mod module_owner;
 mod patch_transform;
 mod services;
 mod session_menu;
+mod session_pause;
 mod surface;
 pub use android_context::*;
 pub use config::*;
@@ -30,6 +31,7 @@ pub use module_owner::*;
 pub use patch_transform::*;
 pub use services::*;
 pub use session_menu::*;
+pub use session_pause::*;
 pub use surface::*;
 
 use std::ffi::c_void;
