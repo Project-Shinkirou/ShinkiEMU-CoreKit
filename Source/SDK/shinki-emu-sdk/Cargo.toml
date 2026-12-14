@@ -3,7 +3,7 @@ name = "shinki-emu-sdk"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "GPL-3.0-only"
 
 [features]
 runtime = ["dep:serde", "dep:shinki-emu-abi"]

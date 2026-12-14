@@ -4,8 +4,8 @@ members = [
     "Source/FamilyApi/shinki-emu-abi",
     "Source/SDK/shinki-emu-sdk",
     "Source/Tools/shinki-emu-build",
-    "Source/Native/shinki-emu-ffmpeg",
-    "Source/Native/roukaku-libass",
+    "Source/SDK/shinki-emu-sdk/native/shinki-emu-ffmpeg",
+    "Source/SDK/shinki-emu-sdk/native/roukaku-libass",
     "tools/core-ci/core-closure",
 ]
 default-members = [
@@ -16,14 +16,13 @@ default-members = [
 
 [workspace.package]
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 rust-version = "1.99"
 version = "0.1.0"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
 cpal = "=0.18.2"
-ffmpeg-next = "9.0.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 kira = { version = "=0.12.5", default-features = false }
 lru = "=0.19.0"
@@ -47,14 +46,5 @@ roukaku-platform-common = { git = "https://github.com/Project-Shinkirou/RoukakuE
 roukaku-subtitle = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "46f7694bdbf4d7e09d20dd1a944fd7b0d6fa1c04" }
 roukaku-text = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "46f7694bdbf4d7e09d20dd1a944fd7b0d6fa1c04" }
 
-[patch.crates-io]
-ffmpeg-sys-next = { git = "https://github.com/Project-Shinkirou/rust-ffmpeg-sys", rev = "4d990f745d3605142240cb897063af12e20f7c2d" }
-kira = { git = "https://github.com/Project-Shinkirou/kira.git", rev = "d3b2c85160361adcd7c899bfd91c09b31cf7979c" }
-
-# The pinned FFmpeg bindings still name the old source for these two packages.
-[patch."https://github.com/Project-Shinkirou/ShinkiEMU"]
-shinki-emu-build = { path = "Source/Tools/shinki-emu-build" }
-shinki-emu-ffmpeg = { path = "Source/Native/shinki-emu-ffmpeg" }
-
 [patch."https://github.com/Project-Shinkirou/RoukakuEngine"]
-roukaku-libass = { path = "Source/Native/roukaku-libass" }
+roukaku-libass = { path = "Source/SDK/shinki-emu-sdk/native/roukaku-libass" }
