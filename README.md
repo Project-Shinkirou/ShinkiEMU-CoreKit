@@ -7,7 +7,7 @@ Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU M
 | `shinki-emu-abi` | `Source/FamilyApi/shinki-emu-abi` |
 | `shinki-emu-sdk` | `Source/SDK/shinki-emu-sdk` |
 | `shinki-emu-build` | `Source/Tools/shinki-emu-build` |
-| `shinki-emu-ffmpeg` | `Source/SDK/shinki-emu-sdk/native/shinki-emu-ffmpeg` |
+| `ffmpeg-sys-next` (optional, WTFPL) | `ThirdParty/ffmpeg-sys-next` |
 | `roukaku-libass` | `Source/SDK/shinki-emu-sdk/native/roukaku-libass` |
 
 C and C++ consumers use `Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h`. CI runs the Rust ABI contract tests, regenerates the header with cbindgen 0.29.2, compares it with the committed header, and checks C syntax.
@@ -16,13 +16,13 @@ C and C++ consumers use `Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h`. 
 
 ## Consuming CoreKit
 
-Cargo consumers pin all CoreKit crates to one commit of `https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit`. When using RoukakuEngine directly, use the same Engine revision as the CoreKit workspace (`794891a13f4daae32046871cba5fa4ca3e3b87db` at extraction) so that shared Rust types and native link producers resolve to one source.
+Cargo consumers pin the ABI, SDK and associated runtime helpers to one commit of `https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit`. When using RoukakuEngine directly, use the same Engine revision as the CoreKit workspace (`794891a13f4daae32046871cba5fa4ca3e3b87db` at extraction) so that shared Rust types and native link producers resolve to one source.
 
 Cargo only applies patches from the consuming workspace. Mirror the relevant patches from this workspace's `Cargo.toml`:
 
-- Legacy FFmpeg consumers pin their own `ffmpeg-sys-next` fork. Patch that fork's `shinki-emu-build` and `shinki-emu-ffmpeg` dependencies under `[patch."https://github.com/Project-Shinkirou/ShinkiEMU"]` to the same CoreKit Git revision.
+- FFmpeg consumers patch `ffmpeg-sys-next` from crates.io to an exact CoreKit Git revision in the consuming workspace. The [binding](ThirdParty/ffmpeg-sys-next/SHINKI.md) prepares native libraries and reports runtime files and notices.
 - Subtitle builds: patch `roukaku-libass` under `[patch."https://github.com/Project-Shinkirou/RoukakuEngine"]` to that same CoreKit revision.
-- SDK audio uses crates.io Kira with its default device backend disabled. The native helpers remain separate packages because their direct dependents consume distinct Cargo link metadata.
+- SDK audio uses crates.io Kira with its default device backend disabled.
 
 Build scripts get recipes, overlays, and `Assets/Fonts` from `shinki_emu_build::corekit_root()`. Treat this directory as read-only. In each consuming workspace's `.cargo/config.toml`, set:
 
@@ -37,4 +37,4 @@ Cargo supplies the absolute path to the consumer's work directory; without that 
 
 ## Licensing
 
-The SDK is [GPL-3.0-only](LICENSE-GPL-3.0). The ABI, build tools, CI tools and native link helpers are [Apache-2.0](LICENSE-APACHE). Earlier grants remain valid for the code they cover. Retain the original [MIT](LICENSE-MIT) and [Apache](LICENSE-APACHE) notices. Third-party code and assets keep their own licenses.
+The SDK is [GPL-3.0-only](LICENSE-GPL-3.0). The ABI, build tools, CI tools and the libass helper are [Apache-2.0](LICENSE-APACHE). Earlier grants remain valid for the code they cover. Retain the original [MIT](LICENSE-MIT) and [Apache](LICENSE-APACHE) notices. Third-party code and assets keep their own licenses.

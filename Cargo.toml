@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
+exclude = ["ThirdParty/ffmpeg-sys-next"]
 members = [
     "Source/FamilyApi/shinki-emu-abi",
     "Source/SDK/shinki-emu-sdk",
     "Source/Tools/shinki-emu-build",
-    "Source/SDK/shinki-emu-sdk/native/shinki-emu-ffmpeg",
     "Source/SDK/shinki-emu-sdk/native/roukaku-libass",
     "tools/core-ci/core-closure",
 ]

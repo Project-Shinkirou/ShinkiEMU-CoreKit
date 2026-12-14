@@ -3426,14 +3426,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "shinki-emu-ffmpeg"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "shinki-emu-build",
-]
-
-[[package]]
 name = "shinki-emu-sdk"
 version = "0.1.0"
 dependencies = [
