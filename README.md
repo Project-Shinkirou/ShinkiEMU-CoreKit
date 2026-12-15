@@ -1,6 +1,6 @@
 # ShinkiEMU CoreKit
 
-Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. The base ABI remains `shinki.emu.native.c.v3`.
+Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. This experimental branch uses `shinki.emu.native.c.v4`. See the [libretro source adapter](Source/SDK/shinki-emu-libretro/README.md) for C++17 integration and the optional caption service.
 
 | Cargo package | Path |
 | --- | --- |
