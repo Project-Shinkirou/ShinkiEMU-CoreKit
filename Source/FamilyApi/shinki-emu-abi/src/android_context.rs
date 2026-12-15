@@ -5,7 +5,7 @@ pub const ANDROID_CONTEXT_EXTENSION: &[u8] = b"shinki.emu.android_context";
 pub const ANDROID_CONTEXT_VERSION: u32 = 1;
 
 /// Optional Android `CoreApi.extension` table for a dynamically loaded core.
-/// Negotiate `shinki.emu.android_context`, version 1; the header uses ABI v3.
+/// Negotiate `shinki.emu.android_context`, version 1; the header uses ABI v4.
 /// On explicit activation, before `CoreApi.initialize`, call `initialize` with
 /// a `JavaVM*` and a JNI global reference to the application context. The host
 /// owns both for the life of the process. Never pass an Activity or `JNIEnv*`.

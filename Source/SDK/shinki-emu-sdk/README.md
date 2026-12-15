@@ -1,6 +1,6 @@
 # ShinkiEMU SDK
 
-SDK 提供移植核心共同使用的模块，当前替代 Musica 内部的文字资源管理、纹理缓存、归档公共类型和音频解码。CMVS 与 Musica 共用错误、归档、缓存、文字、纹理驻留和音频模块；两个核心均使用原生 C ABI v3；SDK 不提供另一套动态加载协议，成熟外部核心可直接依赖 `shinki-emu-abi`。
+SDK 提供移植核心共同使用的模块，当前替代 Musica 内部的文字资源管理、纹理缓存、归档公共类型和音频解码。CMVS 与 Musica 共用错误、归档、缓存、文字、纹理驻留和音频模块；两个核心均使用原生 C ABI v4；SDK 不提供另一套动态加载协议，成熟外部核心可直接依赖 `shinki-emu-abi`。
 
 默认启用 `text`、`image`、`archive` 和 `cache` feature，`audio` 单独选择。仅需要格式错误类型的消费者使用 `default-features = false`；CMVS 选择 `archive/cache/image/audio/text/runtime/device-audio`，原生文字规则留在核心，字形排版与资源生命周期复用 SDK。`CoreError` 保留稳定 code 与说明，不能直接把未经审查的 message 写入日志；核心仍负责产生不含私有数据的错误。
 

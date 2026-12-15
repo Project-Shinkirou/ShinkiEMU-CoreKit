@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define ShinkiEmuABI_VERSION 3
+#define ShinkiEmuABI_VERSION 4
 
 #define ShinkiEmuANDROID_CONTEXT_VERSION 1
 
@@ -68,33 +68,9 @@
 #define ShinkiEmuCAP_ASYNC_TEXT 32
 
 /**
- * Validates an explicit converted-script hash and isolates its saves/read state;
- * markerless games retain their existing native storage namespace.
+ * Renderer presents to a host-provided surface without mandatory CPU readback.
  */
-#define ShinkiEmuCAP_NATIVE_SCRIPT_IDENTITY 64
-
-/**
- * A configured font is the primary face for script, restored and UI text,
- * ahead of authored or restored family choices, including ruby.
- */
-#define ShinkiEmuCAP_CONFIGURED_FONT_PRIORITY 128
-
-/**
- * Native SC display operands support literal Unicode scalar escapes. Offline
- * recipes embed translations in scripts instead of runtime translation tables.
- */
-#define ShinkiEmuCAP_NATIVE_EMBEDDED_TEXT 256
-
-/**
- * Loads native SC name constants and applies original live/history name rules,
- * with a read-only original-executable fallback when the resource is absent.
- */
-#define ShinkiEmuCAP_NATIVE_NAME_RESOURCES 512
-
-/**
- * Authored gallery layers support logical clip rectangles.
- */
-#define ShinkiEmuCAP_AUTHORED_GALLERY_CLIP 1024
+#define ShinkiEmuCAP_DIRECT_SURFACE 64
 
 #define ShinkiEmuMAX_DISPLAY_NAME_BYTES 64
 
@@ -123,13 +99,6 @@
 #define ShinkiEmuBUTTON_SECONDARY 2
 
 #define ShinkiEmuBUTTON_MIDDLE 3
-
-/**
- * Reserved legacy control IDs. New hosts use SessionPauseV1 for explicit pause and resume.
- */
-#define ShinkiEmuCONTROL_PAUSE 1
-
-#define ShinkiEmuCONTROL_RESUME 2
 
 #define ShinkiEmuCONTROL_RETRY 3
 
@@ -695,6 +664,13 @@ typedef struct ShinkiEmuHostServices {
 
 typedef void *ShinkiEmuModuleOwner;
 
+typedef struct ShinkiEmuServiceEntry {
+  struct ShinkiEmuBytes name;
+  uint32_t version;
+  uint32_t size;
+  const void *table;
+} ShinkiEmuServiceEntry;
+
 typedef struct ShinkiEmuOpenRequest {
   struct ShinkiEmuHeader header;
   struct ShinkiEmuBytes game_path;
@@ -714,6 +690,11 @@ typedef struct ShinkiEmuOpenRequest {
    * open fails with INVALID_ARGUMENT.
    */
   struct ShinkiEmuExtent render_extent;
+  /**
+   * Borrowed for open only. Copy retained service tables before returning.
+   */
+  const struct ShinkiEmuServiceEntry *services;
+  size_t service_count;
 } ShinkiEmuOpenRequest;
 
 typedef void *ShinkiEmuSession;
@@ -752,7 +733,7 @@ typedef struct ShinkiEmuFrameIdentity {
  * pressed=1 and repeat=0. Wheel x/y are fractional line detents, not pixels.
  * pressed/repeat and window booleans are exactly 0 or 1.
  * A core exposing `shinki.emu.input_pointer_cancel` version 1 returns a
- * `Header` using ABI v3. `INPUT_POINTER_CANCEL` clears the held `button`
+ * `Header` using ABI v4. `INPUT_POINTER_CANCEL` clears the held `button`
  * without completing a click. If the frame is unavailable, use the last
  * accepted point. The host sends it only after negotiation; pressed and
  * repeat are zero.
@@ -848,8 +829,40 @@ typedef struct ShinkiEmuCoreApi {
  */
 typedef ShinkiEmuStatus (*ShinkiEmuQuery)(uint32_t, const struct ShinkiEmuCoreApi**);
 
+typedef struct ShinkiEmuFileTreeV1 {
+  struct ShinkiEmuHeader header;
+  void *context;
+  ShinkiEmuStatus (*entry)(void*,
+                           struct ShinkiEmuBytes,
+                           uint32_t,
+                           uint8_t*,
+                           size_t,
+                           size_t*,
+                           uint64_t*,
+                           uint32_t*);
+  ShinkiEmuStatus (*read_at)(void*, struct ShinkiEmuBytes, uint64_t, uint8_t*, size_t, size_t*);
+  ShinkiEmuStatus (*write)(void*, struct ShinkiEmuBytes, struct ShinkiEmuBytes);
+  ShinkiEmuStatus (*remove)(void*, struct ShinkiEmuBytes);
+  ShinkiEmuStatus (*rename)(void*, struct ShinkiEmuBytes, struct ShinkiEmuBytes);
+  ShinkiEmuStatus (*mkdir)(void*, struct ShinkiEmuBytes);
+  ShinkiEmuStatus (*flush)(void*);
+} ShinkiEmuFileTreeV1;
+
+typedef struct ShinkiEmuCooperativePumpV1 {
+  struct ShinkiEmuHeader header;
+  ShinkiEmuStatus (*advance)(ShinkiEmuSession,
+                             uint64_t,
+                             struct ShinkiEmuFrameIdentity*,
+                             struct ShinkiEmuError*);
+} ShinkiEmuCooperativePumpV1;
+
+typedef struct ShinkiEmuHostDirectoriesV1 {
+  struct ShinkiEmuBytes cache_directory;
+  struct ShinkiEmuBytes data_directory;
+} ShinkiEmuHostDirectoriesV1;
+
 /**
- * Optional v1 nonblocking replacement service, supplied in OpenRequestTextV1.
+ * Optional v1 nonblocking replacement service, queried by TEXT_ASYNC_SERVICE.
  * Submit copies all input before returning. Repeating an unacknowledged ID is
  * idempotent. Poll returns PENDING without waiting, or uses TextResult's
  * caller-owned buffers and CAPACITY retry rules. A completed result is retained
@@ -872,17 +885,6 @@ typedef struct ShinkiEmuAsyncTextServiceV1 {
   ShinkiEmuStatus (*acknowledge)(void*, uint64_t, uint64_t, uint64_t);
   void (*invalidate)(void*, uint64_t, uint64_t);
 } ShinkiEmuAsyncTextServiceV1;
-
-/**
- * Additive v1 host-service extension. The base OpenRequest layout is unchanged,
- * so ABI v3 cores compiled against the base continue to work. Read this tail
- * only when base.header.size covers this entire struct. A null service disables
- * replacement; SDK-owned asynchronous cores must never fall back to sync text.
- */
-typedef struct ShinkiEmuOpenRequestTextV1 {
-  struct ShinkiEmuOpenRequest base;
-  const struct ShinkiEmuAsyncTextServiceV1 *text_async;
-} ShinkiEmuOpenRequestTextV1;
 
 typedef struct ShinkiEmuGpuRectV1 {
   int32_t x;
@@ -974,23 +976,6 @@ typedef struct ShinkiEmuGpuSceneServiceV1 {
   void (*destroy)(void*, uint64_t);
 } ShinkiEmuGpuSceneServiceV1;
 
-typedef struct ShinkiEmuOpenRequestGpuV1 {
-  struct ShinkiEmuOpenRequestTextV1 text;
-  const struct ShinkiEmuGpuSceneServiceV1 *gpu_scene;
-} ShinkiEmuOpenRequestGpuV1;
-
-/**
- * Optional host-owned directories appended to the ABI v3 request. Each span
- * is either empty or an absolute UTF-8 path. Cores must copy any path they
- * retain past `open`. Cache files are disposable; persistent data belongs in
- * `data_directory`, namespaced by the core.
- */
-typedef struct ShinkiEmuOpenRequestDirectoriesV1 {
-  struct ShinkiEmuOpenRequestGpuV1 gpu;
-  struct ShinkiEmuBytes cache_directory;
-  struct ShinkiEmuBytes data_directory;
-} ShinkiEmuOpenRequestDirectoriesV1;
-
 /**
  * A completed CPU-native effect frame. Its ordered `sequence` shares the
  * target namespace with GPU submits; it never changes the base frame API.
@@ -1072,7 +1057,7 @@ typedef struct ShinkiEmuGpuSceneServiceV3 {
 
 /**
  * Optional Android `CoreApi.extension` table for a dynamically loaded core.
- * Negotiate `shinki.emu.android_context`, version 1; the header uses ABI v3.
+ * Negotiate `shinki.emu.android_context`, version 1; the header uses ABI v4.
  * On explicit activation, before `CoreApi.initialize`, call `initialize` with
  * a `JavaVM*` and a JNI global reference to the application context. The host
  * owns both for the life of the process. Never pass an Activity or `JNIEnv*`.

@@ -103,7 +103,7 @@ pub struct TextService {
     pub invalidate: Option<unsafe extern "C" fn(*mut c_void, u64, u64)>,
 }
 
-/// Optional v1 nonblocking replacement service, supplied in OpenRequestTextV1.
+/// Optional v1 nonblocking replacement service, queried by TEXT_ASYNC_SERVICE.
 /// Submit copies all input before returning. Repeating an unacknowledged ID is
 /// idempotent. Poll returns PENDING without waiting, or uses TextResult's
 /// caller-owned buffers and CAPACITY retry rules. A completed result is retained

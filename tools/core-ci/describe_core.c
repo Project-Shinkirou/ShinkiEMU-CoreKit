@@ -62,21 +62,21 @@ int main(int argc, char **argv) {
     if (!query || query(ShinkiEmuABI_VERSION, &api) != ShinkiEmuOK || !api ||
         api->header.version != ShinkiEmuABI_VERSION || api->header.size < sizeof(*api) ||
         !api->initialize || !api->describe || !api->extension) {
-        fputs("Missing native ABI v3 query table\n", stderr);
+        fputs("Missing native ABI v4 query table\n", stderr);
         return 4;
     }
     static const ShinkiEmuDiagnostics diagnostics = {
         {sizeof(ShinkiEmuDiagnostics), ShinkiEmuABI_VERSION}, NULL, emit, flush,
     };
     if (api->initialize(&diagnostics, NULL) != ShinkiEmuOK) {
-        fputs("Native ABI v3 diagnostics initialization failed\n", stderr);
+        fputs("Native ABI v4 diagnostics initialization failed\n", stderr);
         return 5;
     }
 
     ShinkiEmuDescriptor desc = {0};
     if (api->describe(&desc, NULL) != ShinkiEmuOK ||
         desc.header.version != ShinkiEmuABI_VERSION || desc.header.size < sizeof(desc)) {
-        fputs("Native describe did not return an ABI v3 descriptor\n", stderr);
+        fputs("Native describe did not return an ABI v4 descriptor\n", stderr);
         return 5;
     }
     if (!(check("plugin_id", desc.plugin_id, expected[0]) &

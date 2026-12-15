@@ -49,7 +49,7 @@ impl GpuSceneHost {
         };
         // The v1 reader validated the request, service prefix, and declared
         // size. The tables share alignment and each tail is gated by size.
-        let table = unsafe { (*request.cast::<OpenRequestGpuV1>()).gpu_scene };
+        let table = unsafe { (*request).service::<GpuSceneServiceV1>(abi::GPU_SCENE_SERVICE,1)?.ok_or(abi::INVALID_ARGUMENT)? };
         let present_raster = if service.size as usize >= std::mem::size_of::<GpuSceneServiceV2>() {
             unsafe { (*table.cast::<GpuSceneServiceV2>()).present_raster }
         } else {
@@ -434,7 +434,7 @@ fn encode_glyphs(
     for glyph in run {
         glyphs.push(GpuGlyphV1 {
             resource: label_bytes(&glyph.resource_id)?,
-            // ABI v3 carries only the integer logical origin.
+            // ABI v4 carries only the integer logical origin.
             x: glyph.x,
             y: glyph.y,
             rotation_quadrants: u32::from(glyph.rotation_quadrants),

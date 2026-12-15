@@ -36,7 +36,7 @@ pub use surface::*;
 
 use std::ffi::c_void;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 pub const QUERY_SYMBOL: &[u8] = b"shinki_emu_query\0";
 pub type Status = i32;
 pub const OK: Status = 0;
