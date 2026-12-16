@@ -69,6 +69,8 @@ pub mod android_audio;
 
 #[cfg(feature = "runtime")]
 pub mod native;
+#[cfg(feature = "runtime")]
+pub mod host_audio;
 
 #[cfg(feature = "runtime")]
 pub mod presentation;

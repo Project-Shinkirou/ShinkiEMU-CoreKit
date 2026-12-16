@@ -15,6 +15,8 @@
 
 #define ShinkiEmuANDROID_CONTEXT_VERSION 1
 
+#define ShinkiEmuAUDIO_OUTPUT_VERSION 1
+
 #define ShinkiEmuMAX_CONFIG_FIELDS 128
 
 #define ShinkiEmuMAX_CONFIG_TEXT 4096
@@ -990,6 +992,38 @@ typedef struct ShinkiEmuOpenRequestDirectoriesV1 {
   struct ShinkiEmuBytes cache_directory;
   struct ShinkiEmuBytes data_directory;
 } ShinkiEmuOpenRequestDirectoriesV1;
+
+typedef struct ShinkiEmuAudioProgressV1 {
+  uint64_t accepted_frames;
+  uint64_t played_frames;
+} ShinkiEmuAudioProgressV1;
+
+/**
+ * Session-scoped, single mixed output. Copy this table during open.
+ * Host owns context until close returns (or open fails). Join all callers first.
+ * Write/flush on one producer thread. Progress and cancel may run concurrently.
+ * Cancel is terminal and must interrupt backpressure. Flush before going idle.
+ * No native device may be opened by the core while using this service.
+ */
+typedef struct ShinkiEmuAudioOutputV1 {
+  struct ShinkiEmuHeader header;
+  void *context;
+  /**
+   * Interleaved stereo f32, 48 kHz. Borrow 2 * frames samples only for this call.
+   */
+  ShinkiEmuStatus (*write)(void*, const float*, size_t);
+  ShinkiEmuStatus (*flush)(void*);
+  ShinkiEmuStatus (*progress)(void*, struct ShinkiEmuAudioProgressV1*);
+  void (*cancel)(void*);
+} ShinkiEmuAudioOutputV1;
+
+/**
+ * Append only for opted-in cores. A missing service retains the original backend.
+ */
+typedef struct ShinkiEmuOpenRequestAudioV1 {
+  struct ShinkiEmuOpenRequestDirectoriesV1 directories;
+  const struct ShinkiEmuAudioOutputV1 *audio_output;
+} ShinkiEmuOpenRequestAudioV1;
 
 /**
  * A completed CPU-native effect frame. Its ordered `sequence` shares the

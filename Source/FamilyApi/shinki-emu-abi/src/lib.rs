@@ -8,6 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod android_context;
+mod audio_output;
 mod config;
 mod core;
 #[cfg(feature = "diagnostic-bridge")]
@@ -22,6 +23,7 @@ mod session_menu;
 mod session_pause;
 mod surface;
 pub use android_context::*;
+pub use audio_output::*;
 pub use config::*;
 pub use core::*;
 pub use gpu_scene::*;
