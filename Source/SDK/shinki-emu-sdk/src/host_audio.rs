@@ -2,7 +2,7 @@
 use crate::runtime::{AudioSink, PcmFormat, PcmFormatSpec, SessionError, SessionResult};
 use shinki_emu_abi as abi;
 
-pub struct HostAudioSink(abi::AudioOutputV1);
+pub struct HostAudioSink(abi::AudioOutputV1, std::sync::Mutex<()>);
 // The service contract allows independent cancellation and progress reads.
 // Serialize producer calls even when shared by multiple Rust callers.
 unsafe impl Send for HostAudioSink {}
@@ -22,9 +22,11 @@ impl HostAudioSink {
     /// Accept only a valid native open request. Drop all sinks and join their workers
     /// before returning from close, or before returning an open failure.
     pub unsafe fn from_request(req: *const abi::OpenRequest) -> Result<Option<Self>, abi::Status> {
-        unsafe { abi::AudioOutputV1::from_request(req) }.map(|s| s.map(Self))
+        unsafe { abi::AudioOutputV1::from_request(req) }
+            .map(|s| s.map(|table| Self(table, std::sync::Mutex::new(()))))
     }
     pub fn flush(&self) -> SessionResult<()> {
+        let _writer = self.1.lock().unwrap_or_else(|e| e.into_inner());
         check(unsafe { self.0.flush.unwrap()(self.0.context) })
     }
     pub fn progress(&self) -> SessionResult<abi::AudioProgressV1> {
@@ -50,6 +52,7 @@ impl AudioSink for HostAudioSink {
                 "incomplete stereo frame",
             ));
         }
+        let _writer = self.1.lock().unwrap_or_else(|e| e.into_inner());
         let status =
             unsafe { self.0.write.unwrap()(self.0.context, samples.as_ptr(), samples.len() / 2) };
         if status == abi::CANCELLED {

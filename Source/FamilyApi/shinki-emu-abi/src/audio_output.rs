@@ -87,29 +87,18 @@ mod tests {
         // All fields are raw pointers, numeric values or nullable callbacks.
         let mut r: OpenRequestAudioV1 = unsafe { std::mem::zeroed() };
         r.directories.gpu.text.base.header = Header::of::<OpenRequestDirectoriesV1>();
-        let ptr = std::ptr::addr_of!(r).cast();
-        assert!(
-            unsafe { AudioOutputV1::from_request(ptr) }
-                .unwrap()
-                .is_none()
-        );
+        let read = |request: &OpenRequestAudioV1| unsafe {
+            AudioOutputV1::from_request(std::ptr::from_ref(request).cast())
+        };
+        assert!(read(&r).unwrap().is_none());
         r.directories.gpu.text.base.header = Header::of::<OpenRequestAudioV1>();
-        assert!(
-            unsafe { AudioOutputV1::from_request(ptr) }
-                .unwrap()
-                .is_none()
-        );
+        assert!(read(&r).unwrap().is_none());
         let mut table: AudioOutputV1 = unsafe { std::mem::zeroed() };
         r.audio_output = &raw const table;
-        assert_eq!(
-            unsafe { AudioOutputV1::from_request(ptr) }.err(),
-            Some(INVALID_ARGUMENT)
-        );
+        assert_eq!(read(&r).err(), Some(INVALID_ARGUMENT));
         table.header = AudioOutputV1::HEADER;
         table.context = std::ptr::dangling_mut();
-        assert_eq!(
-            unsafe { AudioOutputV1::from_request(ptr) }.err(),
-            Some(INVALID_ARGUMENT)
-        );
+        r.audio_output = &raw const table;
+        assert_eq!(read(&r).err(), Some(INVALID_ARGUMENT));
     }
 }
