@@ -16,6 +16,15 @@ from verify_core_asset import manifest_records, verify_signed_input, verify_stan
 
 
 class RuntimeContract(unittest.TestCase):
+    def test_nightly_owner(self):
+        from stage_core import fork_owner
+        repo = "https://github.com/Project-Shinkirou/CrySirror"
+        fork_owner(repo, "CrySirror")
+        fork_owner(repo, "crysirror-nightly")
+        for other in (repo.lower(), repo + "-other", repo.replace("Project-Shinkirou", "other")):
+            with self.assertRaises(ValueError):
+                fork_owner(other, "crysirror-nightly")
+
     def test_wire_cases(self):
         cases = json.loads(Path(__file__).with_name("core-runtime-v2.json").read_bytes())
         for kind, rows in cases.items():

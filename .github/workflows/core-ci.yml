@@ -3,6 +3,10 @@ name: Build and stage one ShinkiEMU core
 on:
   workflow_call:
     inputs:
+      source-commit:
+        description: Exact producer revision for generated builds (defaults to the triggering SHA)
+        type: string
+        required: false
       corekit-rev:
         description: Exact reviewed CoreKit commit containing this workflow and tools/core-ci/stage_core.py
         required: true
@@ -60,7 +64,7 @@ jobs:
     env:
       COREKIT_REV: ${{ inputs.corekit-rev }}
       CORE_REPO: https://github.com/${{ github.repository }}
-      CORE_COMMIT: ${{ github.sha }}
+      CORE_COMMIT: ${{ inputs.source-commit || github.sha }}
       CORE_PLUGIN: ${{ inputs.plugin-id }}
       CORE_TARGET: ${{ inputs.target }}
       CORE_MODE: ${{ inputs.mode }}
@@ -74,6 +78,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$CORE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$COREKIT_REV" =~ ^[0-9a-f]{40}$ ]]
           [[ "$CORE_MODE" == standalone || "$CORE_MODE" == signed-input ]]
           if [[ -n "$CORE_VERSION" ]]; then
@@ -83,7 +88,7 @@ jobs:
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source-commit || github.sha }}
           path: producer
           persist-credentials: false
           submodules: recursive

@@ -220,6 +220,10 @@ def product_owner(repo, plugin_id):
 
 
 def fork_owner(repo, plugin_id):
+    if plugin_id == "crysirror-nightly":
+        require(repo == "https://github.com/Project-Shinkirou/CrySirror",
+                "nightly producer must be the CrySirror fork")
+        return
     _, name = repo_parts(repo)
     expected = "whitealbum2-Android" if name == "shinki-leaf" else name
     require(not name.startswith("shinki-emu-") and plugin_id == expected,

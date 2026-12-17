@@ -106,7 +106,13 @@ def validate(args):
         source, args.repo, commit, args.plugin_id, version if product else None, attribution)
     require((version, fork) == (expected_version, expected_fork),
             "release identity does not match the tracked producer evidence")
-    return f"{owner}/{name}", tag, commit, uploads, product and "-" in version.split("+", 1)[0]
+    nightly = args.plugin_id == "crysirror-nightly"
+    if nightly:
+        require(fork and fork["adapter"]["branch"] == "nightly"
+                and tag == f"nightly-{fork['release_sequence']}-{commit[:12]}",
+                "nightly tag must identify the exact generated revision")
+    prerelease = nightly or (product and "-" in version.split("+", 1)[0])
+    return f"{owner}/{name}", tag, commit, uploads, prerelease
 
 
 def tag_commit(base, tag):
