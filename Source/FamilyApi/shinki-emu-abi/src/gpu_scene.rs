@@ -1,7 +1,5 @@
 //! Same-device GPU presentation. No backend or Rust object crosses the ABI.
-use crate::{
-    Bytes, Error, Extent, Header, INVALID_ARGUMENT, OpenRequest, OpenRequestTextV1, Status,
-};
+use crate::{Bytes, Error, Extent, Header, INVALID_ARGUMENT, OpenRequest, Status};
 use std::ffi::c_void;
 
 pub const GPU_SCENE_VERSION: u32 = 1;
@@ -217,11 +215,12 @@ pub struct GpuAssetScaleRequestV3 {
     pub reserved: u32,
 }
 
-/// Optional tail advertised by `base.base.size`. The service version stays 1.
+/// Independent of scene revisions. The callback uses the negotiated scene
+/// context and target ID; a host can offer scenes without this capability.
+pub const ASSET_UPSCALE_SERVICE: &[u8] = b"shinki.emu.asset_upscale";
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct GpuSceneServiceV3 {
-    pub base: GpuSceneServiceV2,
+pub struct AssetUpscaleV1 {
     /// `OK` means the host registered or queued a resident GPU-filtered texture
     /// under the requested resource for scene target `id`, without GPU readback.
     /// Subsequent Sprite/Texture commands use that texture and map logical
@@ -252,13 +251,6 @@ impl GpuSceneServiceV1 {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OpenRequestGpuV1 {
-    pub text: OpenRequestTextV1,
-    pub gpu_scene: *const GpuSceneServiceV1,
-}
-
 impl OpenRequest {
     /// # Safety
     /// `request` is the original ABI pointer to the allocation described by
@@ -271,13 +263,11 @@ impl OpenRequest {
         if !header.accepts::<OpenRequest>() {
             return Err(INVALID_ARGUMENT);
         }
-        if !header.accepts::<OpenRequestGpuV1>() {
+        let Some(service) =
+            (unsafe { (*request).service::<GpuSceneServiceV1>(crate::GPU_SCENE_SERVICE, 1) })?
+        else {
             return Ok(None);
-        }
-        let service = unsafe { (*request.cast::<OpenRequestGpuV1>()).gpu_scene };
-        if service.is_null() {
-            return Ok(None);
-        }
+        };
         if !service.is_aligned() {
             return Err(INVALID_ARGUMENT);
         }
@@ -299,22 +289,13 @@ mod tests {
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
-    fn asset_filter_is_an_additive_service_tail() {
-        assert_eq!(crate::ABI_VERSION, 3);
+    fn asset_upscale_has_its_own_table() {
+        assert_eq!(crate::ABI_VERSION, 4);
         assert_eq!(GPU_SCENE_VERSION, 1);
         assert_eq!(offset_of!(GpuSceneServiceV2, base), 0);
-        assert_eq!(offset_of!(GpuSceneServiceV3, base), 0);
-        assert_eq!(
-            align_of::<GpuSceneServiceV3>(),
-            align_of::<GpuSceneServiceV1>()
-        );
-        assert_eq!(
-            offset_of!(GpuSceneServiceV3, register_filtered_asset),
-            size_of::<GpuSceneServiceV2>()
-        );
-        assert_eq!(
-            size_of::<GpuSceneServiceV3>(),
-            size_of::<GpuSceneServiceV2>() + size_of::<*const c_void>()
-        );
+        assert_eq!(offset_of!(AssetUpscaleV1, register_filtered_asset), 0);
+        assert_eq!(size_of::<AssetUpscaleV1>(), size_of::<*const c_void>());
+        assert_eq!(align_of::<AssetUpscaleV1>(), align_of::<*const c_void>());
+        assert_ne!(ASSET_UPSCALE_SERVICE, crate::GPU_SCENE_SERVICE);
     }
 }

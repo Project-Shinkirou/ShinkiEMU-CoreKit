@@ -67,12 +67,16 @@ impl ServiceContext {
 pub unsafe fn host_cache_directory(
     request: *const abi::OpenRequest,
 ) -> Result<Option<Arc<Path>>, abi::Status> {
-    let Some(directories) = (unsafe { abi::OpenRequestDirectoriesV1::from_request(request) })?
+    if request.is_null() || !request.is_aligned() {
+        return Err(abi::INVALID_ARGUMENT);
+    }
+    let Some(directories) =
+        (unsafe { (*request).service::<abi::HostDirectoriesV1>(abi::DIRECTORIES_SERVICE, 1) })?
     else {
         return Ok(None);
     };
     let cache = unsafe {
-        directories
+        (*directories)
             .cache_directory
             .text(abi::MAX_HOST_DIRECTORY_BYTES)
     }?;
@@ -94,23 +98,24 @@ mod host_directory_tests {
     fn host_cache_directory_is_owned_and_absolute() {
         let directory = tempfile::tempdir().unwrap();
         let request = |cache_directory| {
-            let mut request: abi::OpenRequestDirectoriesV1 = unsafe { std::mem::zeroed() };
-            request.gpu.text.base.header = abi::Header::of::<abi::OpenRequestDirectoriesV1>();
-            request.cache_directory = cache_directory;
-            request
+            let dirs = abi::HostDirectoriesV1 {
+                cache_directory,
+                data_directory: abi::Bytes::EMPTY,
+            };
+            let service = abi::ServiceEntry::new(abi::DIRECTORIES_SERVICE, 1, &dirs);
+            let mut raw: abi::OpenRequest = unsafe { std::mem::zeroed() };
+            raw.header = abi::Header::of::<abi::OpenRequest>();
+            raw.services = &service;
+            raw.service_count = 1;
+            unsafe { host_cache_directory(&raw) }
         };
         let path = directory.path().to_str().unwrap().to_owned();
         let raw = request(abi::Bytes::new(path.as_bytes()));
-        let owned = unsafe { host_cache_directory(std::ptr::from_ref(&raw).cast()) }
-            .unwrap()
-            .unwrap();
+        let owned = raw.unwrap().unwrap();
         drop(path);
         assert_eq!(owned.as_ref(), directory.path());
         let raw = request(abi::Bytes::new(b"relative"));
-        assert_eq!(
-            unsafe { host_cache_directory(std::ptr::from_ref(&raw).cast()) },
-            Err(abi::INVALID_ARGUMENT)
-        );
+        assert_eq!(raw, Err(abi::INVALID_ARGUMENT));
     }
 }
 

@@ -9,6 +9,10 @@
 
 mod android_context;
 mod audio_output;
+mod callback;
+mod directory;
+pub use directory::*;
+pub use callback::*;
 mod config;
 mod core;
 #[cfg(feature = "diagnostic-bridge")]
@@ -38,7 +42,7 @@ pub use surface::*;
 
 use std::ffi::c_void;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 pub const QUERY_SYMBOL: &[u8] = b"shinki_emu_query\0";
 pub type Status = i32;
 pub const OK: Status = 0;

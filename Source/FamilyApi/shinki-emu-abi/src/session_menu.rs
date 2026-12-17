@@ -28,7 +28,7 @@ pub struct SessionMenuItem {
 
 /// Core-defined in-session menu. The table and labels are library-lifetime,
 /// immutable, UTF-8. Invoking an item means the Host calls
-/// `CoreApi.control(session, item.control)`. Controls are `>= CONTROL_CORE_BASE`
+/// `SessionControlV1.control(session, item.control)`. Controls are `>= CONTROL_CORE_BASE`
 /// and unique. A core returns `INVALID_STATE` when the action is not possible
 /// now; this is not a session failure.
 #[repr(C)]

@@ -11,7 +11,9 @@ use shinki_emu_abi::{self as abi, *};
 use std::{ffi::c_void, num::NonZeroU64, ptr::NonNull, sync::Arc};
 
 mod output;
+mod upscale;
 pub use output::{SceneOutput, SceneRequirements};
+pub use upscale::register_scaled_assets;
 
 type PresentRaster =
     unsafe extern "C" fn(*mut c_void, u64, *const GpuRasterFrameV2, *mut Error) -> Status;
@@ -49,17 +51,22 @@ impl GpuSceneHost {
         };
         // The v1 reader validated the request, service prefix, and declared
         // size. The tables share alignment and each tail is gated by size.
-        let table = unsafe { (*request.cast::<OpenRequestGpuV1>()).gpu_scene };
+        let table = unsafe {
+            (*request)
+                .service::<GpuSceneServiceV1>(abi::GPU_SCENE_SERVICE, 1)?
+                .ok_or(abi::INVALID_ARGUMENT)?
+        };
         let present_raster = if service.size as usize >= std::mem::size_of::<GpuSceneServiceV2>() {
             unsafe { (*table.cast::<GpuSceneServiceV2>()).present_raster }
         } else {
             None
         };
         let register_filtered_asset =
-            if service.size as usize >= std::mem::size_of::<GpuSceneServiceV3>() {
-                unsafe { (*table.cast::<GpuSceneServiceV3>()).register_filtered_asset }
-            } else {
-                None
+            match unsafe { (*request).service::<AssetUpscaleV1>(ASSET_UPSCALE_SERVICE, 1)? } {
+                Some(upscale) => {
+                    Some(unsafe { (*upscale).register_filtered_asset }.ok_or(INVALID_ARGUMENT)?)
+                }
+                None => None,
             };
         Ok(Some(Self {
             service,
@@ -331,9 +338,7 @@ fn encode(
     }
     let total_glyphs = source.iter().try_fold(0usize, |total, command| {
         let len = match command {
-            SceneCommand::GlyphRun { glyphs, .. } => {
-                glyphs.len()
-            }
+            SceneCommand::GlyphRun { glyphs, .. } => glyphs.len(),
             _ => 0,
         };
         total
@@ -434,7 +439,7 @@ fn encode_glyphs(
     for glyph in run {
         glyphs.push(GpuGlyphV1 {
             resource: label_bytes(&glyph.resource_id)?,
-            // ABI v3 carries only the integer logical origin.
+            // ABI v4 carries only the integer logical origin.
             x: glyph.x,
             y: glyph.y,
             rotation_quadrants: u32::from(glyph.rotation_quadrants),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a locally built ShinkiEMU ABI-v3 core; requires Python 3.11+."""
+"""Stage a locally built ShinkiEMU ABI-v4 core; requires Python 3.11+."""
 
 import argparse
 import hashlib
@@ -18,7 +18,7 @@ import zipfile
 
 from core_runtime import SCHEMA_V2, validate_runtime
 
-ABI = "shinki.emu.native.c.v3"
+ABI = "shinki.emu.native.c.v4"
 SCHEMA = "shinki.emu.core_package.v1"
 STANDALONE = {
     "x86_64-pc-windows-msvc": ".dll",

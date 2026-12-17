@@ -11,19 +11,12 @@ pub const CAP_RENDER_EXTENT: u64 = 16;
 /// Text replacement uses the nonblocking v1 host service. Requires CAP_TEXT_HOOK.
 /// CAP_TEXT_HOOK without this bit explicitly selects synchronous replacement.
 pub const CAP_ASYNC_TEXT: u64 = 32;
-/// Validates an explicit converted-script hash and isolates its saves/read state;
-/// markerless games retain their existing native storage namespace.
+/// Renderer presents to a host-provided surface without mandatory CPU readback.
+pub const CAP_DIRECT_SURFACE: u64 = 2048;
 pub const CAP_NATIVE_SCRIPT_IDENTITY: u64 = 64;
-/// A configured font is the primary face for script, restored and UI text,
-/// ahead of authored or restored family choices, including ruby.
 pub const CAP_CONFIGURED_FONT_PRIORITY: u64 = 128;
-/// Native SC display operands support literal Unicode scalar escapes. Offline
-/// recipes embed translations in scripts instead of runtime translation tables.
 pub const CAP_NATIVE_EMBEDDED_TEXT: u64 = 256;
-/// Loads native SC name constants and applies original live/history name rules,
-/// with a read-only original-executable fallback when the resource is absent.
 pub const CAP_NATIVE_NAME_RESOURCES: u64 = 512;
-/// Authored gallery layers support logical clip rectangles.
 pub const CAP_AUTHORED_GALLERY_CLIP: u64 = 1024;
 pub const MAX_DISPLAY_NAME_BYTES: usize = 64;
 pub const MAX_RENDER_EXTENT: u32 = 16384;
@@ -108,7 +101,9 @@ impl Descriptor {
     /// # Safety
     /// Name spans must be readable and immutable during the call.
     pub unsafe fn validate(&self) -> Result<(), Status> {
-        if !self.header.accepts::<Self>() || self.capabilities & CAP_CPU_SURFACE == 0 {
+        if !self.header.accepts::<Self>()
+            || self.capabilities & (CAP_CPU_SURFACE | CAP_DIRECT_SURFACE) == 0
+        {
             return Err(UNSUPPORTED);
         }
         if self.capabilities & CAP_ASYNC_TEXT != 0 && self.capabilities & CAP_TEXT_HOOK == 0 {
@@ -159,71 +154,105 @@ pub struct OpenRequest {
     /// `CAP_RENDER_EXTENT` and must lie within the declared min/max; otherwise
     /// open fails with INVALID_ARGUMENT.
     pub render_extent: Extent,
-}
-/// Additive v1 host-service extension. The base OpenRequest layout is unchanged,
-/// so ABI v3 cores compiled against the base continue to work. Read this tail
-/// only when base.header.size covers this entire struct. A null service disables
-/// replacement; SDK-owned asynchronous cores must never fall back to sync text.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OpenRequestTextV1 {
-    pub base: OpenRequest,
-    pub text_async: *const crate::AsyncTextServiceV1,
-}
-impl OpenRequest {
-    /// # Safety
-    /// The allocation must contain at least header.size readable bytes.
-    pub unsafe fn async_text(&self) -> Result<Option<crate::AsyncTextServiceV1>, Status> {
-        if !self.header.accepts::<OpenRequestTextV1>() {
-            return Ok(None);
-        }
-        let extended = unsafe { &*(self as *const Self).cast::<OpenRequestTextV1>() };
-        let Some(service) = (unsafe { extended.text_async.as_ref() }) else {
-            return Ok(None);
-        };
-        if !service.validate() {
-            return Err(INVALID_ARGUMENT);
-        }
-        Ok(Some(*service))
-    }
+    /// Borrowed for open only. Copy retained service tables before returning.
+    pub services: *const ServiceEntry,
+    pub service_count: usize,
 }
 
 pub const MAX_HOST_DIRECTORY_BYTES: usize = 32768;
-
-/// Optional host-owned directories appended to the ABI v3 request. Each span
-/// is either empty or an absolute UTF-8 path. Cores must copy any path they
-/// retain past `open`. Cache files are disposable; persistent data belongs in
-/// `data_directory`, namespaced by the core.
+pub const TEXT_ASYNC_SERVICE: &[u8] = b"shinki.emu.async_text";
+pub const GPU_SCENE_SERVICE: &[u8] = b"shinki.emu.gpu_scene";
+pub const DIRECTORIES_SERVICE: &[u8] = b"shinki.emu.directories";
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct OpenRequestDirectoriesV1 {
-    pub gpu: crate::OpenRequestGpuV1,
+pub struct HostDirectoriesV1 {
     pub cache_directory: Bytes,
     pub data_directory: Bytes,
 }
 
-impl OpenRequestDirectoriesV1 {
-    /// # Safety
-    /// `request` must point to the original ABI allocation, readable through
-    /// the size advertised by the base header for the lifetime of the result.
-    pub unsafe fn from_request<'a>(
-        request: *const OpenRequest,
-    ) -> Result<Option<&'a Self>, Status> {
-        if request.is_null() || !request.is_aligned() {
-            return Err(INVALID_ARGUMENT);
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ServiceEntry {
+    pub name: Bytes,
+    pub version: u32,
+    pub size: u32,
+    pub table: *const c_void,
+}
+impl ServiceEntry {
+    pub fn new<T>(name: &'static [u8], version: u32, table: &T) -> Self {
+        Self {
+            name: Bytes::new(name),
+            version,
+            size: size_of::<T>() as u32,
+            table: std::ptr::from_ref(table).cast(),
         }
-        let header = unsafe { (*request).header };
-        if !header.accepts::<OpenRequest>() {
-            return Err(INVALID_ARGUMENT);
-        }
-        Ok(if header.accepts::<Self>() {
-            Some(unsafe { &*request.cast::<Self>() })
-        } else {
-            None
-        })
     }
 }
-
+impl OpenRequest {
+    /// # Safety
+    /// Entry names and service tables must be readable and match their named C contracts.
+    pub unsafe fn service<T>(&self, name: &[u8], version: u32) -> Result<Option<*const T>, Status> {
+        if !self.header.accepts::<Self>() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let entries = unsafe { crate::borrowed_array(self.services, self.service_count, 64) }?;
+        let mut found = None;
+        for e in entries {
+            if e.version == version && unsafe { e.name.as_slice(128) }? == name {
+                let ptr = e.table.cast::<T>();
+                if found.is_some()
+                    || ptr.is_null()
+                    || !ptr.is_aligned()
+                    || (e.size as usize) < size_of::<T>()
+                {
+                    return Err(INVALID_ARGUMENT);
+                }
+                found = Some(ptr);
+            }
+        }
+        Ok(found)
+    }
+    /// # Safety
+    /// The service list must obey the open contract.
+    pub unsafe fn async_text(&self) -> Result<Option<crate::AsyncTextServiceV1>, Status> {
+        let Some(ptr) =
+            (unsafe { self.service::<crate::AsyncTextServiceV1>(TEXT_ASYNC_SERVICE, 1) })?
+        else {
+            return Ok(None);
+        };
+        let svc = unsafe { *ptr };
+        if !svc.validate() {
+            return Err(INVALID_ARGUMENT);
+        }
+        Ok(Some(svc))
+    }
+}
+/// Optional cooperative scheduler. Time is monotonic in nanoseconds. Only
+/// this call advances a cooperative VM. Autonomous cores omit the extension.
+pub const COOPERATIVE_PUMP_EXTENSION: &[u8] = b"shinki.emu.cooperative_pump";
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CooperativePumpV1 {
+    pub header: Header,
+    pub advance:
+        Option<unsafe extern "C" fn(Session, u64, *mut FrameIdentity, *mut Error) -> Status>,
+}
+impl CooperativePumpV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+    pub fn validate(&self) -> Result<(), Status> {
+        if self.header.version != 1
+            || self.header.size < Self::HEADER.size
+            || self.advance.is_none()
+        {
+            Err(UNSUPPORTED)
+        } else {
+            Ok(())
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct OpenResult {
@@ -249,7 +278,7 @@ pub const INPUT_POINTER_CANCEL_VERSION: u32 = 1;
 /// pressed=1 and repeat=0. Wheel x/y are fractional line detents, not pixels.
 /// pressed/repeat and window booleans are exactly 0 or 1.
 /// A core exposing `shinki.emu.input_pointer_cancel` version 1 returns a
-/// `Header` using ABI v3. `INPUT_POINTER_CANCEL` clears the held `button`
+/// `Header` using ABI v4. `INPUT_POINTER_CANCEL` clears the held `button`
 /// without completing a click. If the frame is unavailable, use the last
 /// accepted point. The host sends it only after negotiation; pressed and
 /// repeat are zero.
@@ -270,7 +299,6 @@ pub struct InputEvent {
 pub const BUTTON_PRIMARY: u32 = 1;
 pub const BUTTON_SECONDARY: u32 = 2;
 pub const BUTTON_MIDDLE: u32 = 3;
-/// Reserved legacy control IDs. New hosts use SessionPauseV1 for explicit pause and resume.
 pub const CONTROL_PAUSE: u32 = 1;
 pub const CONTROL_RESUME: u32 = 2;
 pub const CONTROL_RETRY: u32 = 3;
@@ -314,6 +342,128 @@ impl SessionState {
     }
 }
 
+/// Distinguishes this contract from earlier experimental tables using version 4.
+pub const CORE_LAYOUT: u64 = 0x53484b4900040001;
+
+pub const DIAGNOSTICS_EXTENSION: &[u8] = b"shinki.emu.diagnostics";
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DiagnosticsSinkV1 {
+    pub header: Header,
+    pub initialize: Option<unsafe extern "C" fn(*const Diagnostics, *mut Error) -> Status>,
+}
+impl DiagnosticsSinkV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+}
+
+pub const PROBE_EXTENSION: &[u8] = b"shinki.emu.probe";
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProbeV1 {
+    pub header: Header,
+    pub probe: Option<unsafe extern "C" fn(Bytes, *mut ProbeResult, *mut Error) -> Status>,
+}
+impl ProbeV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+}
+
+pub const SESSION_CONTROL_EXTENSION: &[u8] = b"shinki.emu.session_control";
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SessionControlV1 {
+    pub header: Header,
+    pub control: Option<unsafe extern "C" fn(Session, u32, *mut Error) -> Status>,
+}
+impl SessionControlV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+}
+
+pub const CPU_FRAME_EXTENSION: &[u8] = b"shinki.emu.cpu_frame";
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CpuFrameV1 {
+    pub header: Header,
+    pub frame: Option<
+        unsafe extern "C" fn(Session, FrameIdentity, *mut FrameSurface, *mut Error) -> Status,
+    >,
+}
+impl CpuFrameV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+}
+
+/// Producer convenience for the standard, independently negotiated tables.
+/// Fields without a handler are not advertised. Only a pointer to the selected
+/// C table crosses the boundary; the aggregate is private to the producer.
+pub struct StandardExtensions {
+    pub diagnostics: DiagnosticsSinkV1,
+    pub probe: ProbeV1,
+    pub control: SessionControlV1,
+    pub frame: CpuFrameV1,
+}
+impl StandardExtensions {
+    pub fn resolve(&'static self, name: &[u8], version: u32) -> Option<*const c_void> {
+        if version != 1 {
+            return None;
+        }
+        match name {
+            DIAGNOSTICS_EXTENSION if self.diagnostics.initialize.is_some() => {
+                Some(std::ptr::from_ref(&self.diagnostics).cast())
+            }
+            PROBE_EXTENSION if self.probe.probe.is_some() => {
+                Some(std::ptr::from_ref(&self.probe).cast())
+            }
+            SESSION_CONTROL_EXTENSION if self.control.control.is_some() => {
+                Some(std::ptr::from_ref(&self.control).cast())
+            }
+            CPU_FRAME_EXTENSION if self.frame.frame.is_some() => {
+                Some(std::ptr::from_ref(&self.frame).cast())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Build a static set of common services without per-core dispatch code.
+#[macro_export]
+macro_rules! standard_extensions {
+    ($init:expr, $probe:expr, $control:expr, $frame:expr $(,)?) => {
+        $crate::StandardExtensions {
+            diagnostics: $crate::DiagnosticsSinkV1 {
+                header: $crate::DiagnosticsSinkV1::HEADER,
+                initialize: $init,
+            },
+            probe: $crate::ProbeV1 {
+                header: $crate::ProbeV1::HEADER,
+                probe: $probe,
+            },
+            control: $crate::SessionControlV1 {
+                header: $crate::SessionControlV1::HEADER,
+                control: $control,
+            },
+            frame: $crate::CpuFrameV1 {
+                header: $crate::CpuFrameV1::HEADER,
+                frame: $frame,
+            },
+        }
+    };
+}
+
 /// Ordinary calls are serialized by the Host. The core schedules itself; no
 /// elapsed time or advance callback exists. Session panic poisons gameplay but
 /// cancel/close must still perform all reachable cleanup. `close` consumes the
@@ -327,18 +477,13 @@ impl SessionState {
 #[derive(Clone, Copy)]
 pub struct CoreApi {
     pub header: Header,
-    pub initialize: Option<unsafe extern "C" fn(*const Diagnostics, *mut Error) -> Status>,
+    pub layout: u64,
     pub describe: Option<unsafe extern "C" fn(*mut Descriptor, *mut Error) -> Status>,
-    pub probe: Option<unsafe extern "C" fn(Bytes, *mut ProbeResult, *mut Error) -> Status>,
     pub open:
         Option<unsafe extern "C" fn(*const OpenRequest, *mut OpenResult, *mut Error) -> Status>,
     pub input:
         Option<unsafe extern "C" fn(Session, *const InputEvent, usize, *mut Error) -> Status>,
-    pub control: Option<unsafe extern "C" fn(Session, u32, *mut Error) -> Status>,
     pub state: Option<unsafe extern "C" fn(Session, *mut SessionState, *mut Error) -> Status>,
-    pub frame: Option<
-        unsafe extern "C" fn(Session, FrameIdentity, *mut FrameSurface, *mut Error) -> Status,
-    >,
     pub cancel: Option<unsafe extern "C" fn(Session)>,
     pub close: Option<unsafe extern "C" fn(Session, *mut Error) -> Status>,
     /// Returns a library-lifetime versioned C table, or UNSUPPORTED with null
@@ -348,14 +493,11 @@ pub struct CoreApi {
 impl CoreApi {
     pub fn validate(&self) -> Result<(), Status> {
         if !self.header.accepts::<Self>()
-            || self.initialize.is_none()
+            || self.layout != CORE_LAYOUT
             || self.describe.is_none()
-            || self.probe.is_none()
             || self.open.is_none()
             || self.input.is_none()
-            || self.control.is_none()
             || self.state.is_none()
-            || self.frame.is_none()
             || self.cancel.is_none()
             || self.close.is_none()
             || self.extension.is_none()
@@ -368,3 +510,95 @@ impl CoreApi {
 /// Query writes null on unsupported version, otherwise returns one immutable
 /// module table. It performs no IO, starts no workers and installs no logger.
 pub type Query = unsafe extern "C" fn(u32, *mut *const CoreApi) -> Status;
+
+/// Host-owned file trees. Paths are relative UTF-8 within a granted root.
+/// Enumeration returns one child at a time. CAPACITY reports the required length.
+/// A successful write means accepted. Hosts must flush pending writes before close.
+pub const FILE_TREE_SERVICE: &[u8] = b"shinki.emu.file_tree";
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FileTreeV1 {
+    pub header: Header,
+    pub context: *mut c_void,
+    pub entry: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            Bytes,
+            u32,
+            *mut u8,
+            usize,
+            *mut usize,
+            *mut u64,
+            *mut u32,
+        ) -> Status,
+    >,
+    pub read_at:
+        Option<unsafe extern "C" fn(*mut c_void, Bytes, u64, *mut u8, usize, *mut usize) -> Status>,
+    pub write: Option<unsafe extern "C" fn(*mut c_void, Bytes, Bytes) -> Status>,
+    pub remove: Option<unsafe extern "C" fn(*mut c_void, Bytes) -> Status>,
+    pub rename: Option<unsafe extern "C" fn(*mut c_void, Bytes, Bytes) -> Status>,
+    pub mkdir: Option<unsafe extern "C" fn(*mut c_void, Bytes) -> Status>,
+    pub flush: Option<unsafe extern "C" fn(*mut c_void) -> Status>,
+}
+/// Read the immutable, module-owned dispatch table. No virtual machine runs here.
+/// # Safety
+/// The query and returned table must remain valid until the module is unloaded.
+pub unsafe fn query_core(query: Query) -> Result<CoreApi, Status> {
+    let mut table = std::ptr::null();
+    let status = unsafe { query(crate::ABI_VERSION, &mut table) };
+    if status != crate::OK {
+        return Err(status);
+    }
+    if table.is_null() || !table.is_aligned() || !unsafe { (*table).header.accepts::<CoreApi>() } {
+        return Err(UNSUPPORTED);
+    }
+    let api = unsafe { *table };
+    api.validate()?;
+    Ok(api)
+}
+impl CoreApi {
+    /// Read an optional, module-lifetime extension with a Header prefix.
+    /// # Safety
+    /// The name must identify a C table of type T, with readable immutable storage.
+    pub unsafe fn table<T: Copy>(
+        &self,
+        name: &[u8],
+        expected: Header,
+    ) -> Result<Option<T>, Status> {
+        let lookup = self.extension.ok_or(UNSUPPORTED)?;
+        let mut raw = std::ptr::null();
+        let status = unsafe { lookup(Bytes::new(name), expected.version, &mut raw) };
+        if status == UNSUPPORTED && raw.is_null() {
+            return Ok(None);
+        }
+        if status != crate::OK
+            || raw.is_null()
+            || !raw.cast::<Header>().is_aligned()
+            || !raw.cast::<T>().is_aligned()
+            || size_of::<T>() < size_of::<Header>()
+        {
+            return Err(INVALID_ARGUMENT);
+        }
+        let header = unsafe { *raw.cast::<Header>() };
+        if header.version != expected.version
+            || header.size < expected.size
+            || (header.size as usize) < size_of::<T>()
+        {
+            return Err(INVALID_ARGUMENT);
+        }
+        Ok(Some(unsafe { *raw.cast::<T>() }))
+    }
+
+    /// # Safety
+    /// The extension provider must return a module-lifetime table of the requested type.
+    pub unsafe fn cooperative_pump(&self) -> Result<Option<CooperativePumpV1>, Status> {
+        let Some(pump) = (unsafe {
+            self.table::<CooperativePumpV1>(COOPERATIVE_PUMP_EXTENSION, CooperativePumpV1::HEADER)
+        })?
+        else {
+            return Ok(None);
+        };
+        pump.validate()?;
+        Ok(Some(pump))
+    }
+}

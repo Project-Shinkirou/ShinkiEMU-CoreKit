@@ -13,7 +13,7 @@ use std::{
     process::Command,
 };
 
-pub const ABI: &str = "shinki.emu.native.c.v3";
+pub const ABI: &str = "shinki.emu.native.c.v4";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -103,7 +103,7 @@ pub struct TextService {
     pub invalidate: Option<unsafe extern "C" fn(*mut c_void, u64, u64)>,
 }
 
-/// Optional v1 nonblocking replacement service, supplied in OpenRequestTextV1.
+/// Optional v1 nonblocking replacement service, queried by TEXT_ASYNC_SERVICE.
 /// Submit copies all input before returning. Repeating an unacknowledged ID is
 /// idempotent. Poll returns PENDING without waiting, or uses TextResult's
 /// caller-owned buffers and CAPACITY retry rules. A completed result is retained
@@ -270,4 +270,15 @@ pub struct HostServices {
     pub text: TextService,
     pub window: WindowService,
     pub cancellation: CancellationService,
+}
+
+/// Independent, nonblocking display channel. A preview can be replaced until
+/// the sequence is published. Empty source explicitly clears the cue.
+pub const CAPTION_SERVICE: &[u8] = b"shinki.emu.caption";
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CaptionV1 {
+    pub context: *mut c_void,
+    pub publish: Option<unsafe extern "C" fn(*mut c_void, u64, u64, u64, Bytes, Bytes)>,
+    pub preview: Option<unsafe extern "C" fn(*mut c_void, u64, u64, u64, Bytes, Bytes)>,
 }

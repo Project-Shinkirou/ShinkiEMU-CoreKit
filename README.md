@@ -1,6 +1,8 @@
 # ShinkiEMU CoreKit
 
-Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. The base ABI remains `shinki.emu.native.c.v3`.
+This experimental branch targets [CoreKit v4](ABI-v4.md). Older examples below describe the released v3 baseline.
+
+Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. The base ABI remains `shinki.emu.native.c.v4`.
 
 | Cargo package | Path |
 | --- | --- |
@@ -14,7 +16,7 @@ C and C++ consumers use `Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h`. 
 
 `shinki.emu.patch_transform` v1 is an optional `CoreApi.extension`: the host passes one resource and JSON parameters, and the selected core emits bytes to a host-owned sink. It does not open a game session, access game paths or grant a recipe filesystem privileges.
 
-Explicit pause is optional. Query `shinki.emu.session_pause` version 1 and call `SessionPauseV1.set_paused` on the owner thread. Without the extension, hosts must leave the session running. Window visibility, focus and suspension remain independent lifecycle events. ABI v3 retains control IDs 1 and 2 for binary compatibility.
+Explicit pause is optional. Query `shinki.emu.session_pause` version 1 and call `SessionPauseV1.set_paused` on the owner thread. Without the extension, hosts must leave the session running. Window visibility, focus and suspension remain independent lifecycle events. The adapter can reuse the existing pause and resume handlers internally.
 
 ## Consuming CoreKit
 

@@ -1,4 +1,4 @@
-use crate::{Header, INVALID_ARGUMENT, OpenRequest, OpenRequestDirectoriesV1, Status};
+use crate::{Header, INVALID_ARGUMENT, OpenRequest, Status};
 use std::ffi::c_void;
 /// Opt in via CoreApi.extension: return a static Header (size of Header, version 1).
 pub const AUDIO_OUTPUT_EXTENSION: &[u8] = b"shinki.emu.audio_output";
@@ -41,20 +41,11 @@ impl AudioOutputV1 {
         if request.is_null() || !request.is_aligned() {
             return Err(INVALID_ARGUMENT);
         }
-        let h = unsafe { (*request).header };
-        if !h.accepts::<OpenRequest>() {
-            return Err(INVALID_ARGUMENT);
-        }
-        if !h.accepts::<OpenRequestAudioV1>() {
+        let Some(p) =
+            (unsafe { (*request).service::<Self>(AUDIO_OUTPUT_EXTENSION, AUDIO_OUTPUT_VERSION) })?
+        else {
             return Ok(None);
-        }
-        let p = unsafe { (*request.cast::<OpenRequestAudioV1>()).audio_output };
-        if p.is_null() {
-            return Ok(None);
-        }
-        if !p.is_aligned() {
-            return Err(INVALID_ARGUMENT);
-        }
+        };
         let h = unsafe { (*p).header };
         if h.version != Self::HEADER.version || h.size < Self::HEADER.size {
             return Err(INVALID_ARGUMENT);
@@ -71,34 +62,27 @@ impl AudioOutputV1 {
         Ok(Some(table))
     }
 }
-/// Append only for opted-in cores. A missing service retains the original backend.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OpenRequestAudioV1 {
-    pub directories: OpenRequestDirectoriesV1,
-    pub audio_output: *const AudioOutputV1,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn absence_is_legacy_and_incomplete_tables_are_rejected() {
-        // All fields are raw pointers, numeric values or nullable callbacks.
-        let mut r: OpenRequestAudioV1 = unsafe { std::mem::zeroed() };
-        r.directories.gpu.text.base.header = Header::of::<OpenRequestDirectoriesV1>();
-        let read = |request: &OpenRequestAudioV1| unsafe {
-            AudioOutputV1::from_request(std::ptr::from_ref(request).cast())
-        };
-        assert!(read(&r).unwrap().is_none());
-        r.directories.gpu.text.base.header = Header::of::<OpenRequestAudioV1>();
-        assert!(read(&r).unwrap().is_none());
+    fn optional_audio_rejects_incomplete_tables() {
+        let mut request: OpenRequest = unsafe { std::mem::zeroed() };
+        request.header = Header::of::<OpenRequest>();
+        assert!(
+            unsafe { AudioOutputV1::from_request(&request) }
+                .unwrap()
+                .is_none()
+        );
         let mut table: AudioOutputV1 = unsafe { std::mem::zeroed() };
-        r.audio_output = &raw const table;
-        assert_eq!(read(&r).err(), Some(INVALID_ARGUMENT));
         table.header = AudioOutputV1::HEADER;
         table.context = std::ptr::dangling_mut();
-        r.audio_output = &raw const table;
-        assert_eq!(read(&r).err(), Some(INVALID_ARGUMENT));
+        let entry = crate::ServiceEntry::new(AUDIO_OUTPUT_EXTENSION, AUDIO_OUTPUT_VERSION, &table);
+        request.services = &entry;
+        request.service_count = 1;
+        assert_eq!(
+            unsafe { AudioOutputV1::from_request(&request) }.err(),
+            Some(INVALID_ARGUMENT)
+        );
     }
 }

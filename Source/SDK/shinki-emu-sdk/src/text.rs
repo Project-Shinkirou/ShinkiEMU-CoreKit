@@ -270,7 +270,7 @@ impl TextDrawState {
         for (layout, translation) in frame.layouts.iter_mut().zip(translations) {
             for command in &mut layout.commands {
                 match command {
-                    // TextScene batches use physical pixels, including across ABI v3.
+                    // TextScene batches use physical pixels, including across ABI v4.
                     SceneCommand::GlyphRun { glyphs, .. }
                         if glyphs.iter().any(|glyph| glyph.raster_placement.is_some()) =>
                     {

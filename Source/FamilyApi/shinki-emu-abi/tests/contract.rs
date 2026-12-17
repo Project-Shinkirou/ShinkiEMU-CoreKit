@@ -570,69 +570,44 @@ fn retry_requires_a_retained_failure_and_bounded_diagnostic() {
 }
 
 #[test]
-fn optional_text_tail_is_size_gated_and_rejects_an_incomplete_service() {
-    // A base-only allocation must not be read past its end.
-    let mut base: OpenRequest = unsafe { std::mem::zeroed() };
-    base.header = Header::of::<OpenRequest>();
-    assert!(unsafe { base.async_text() }.unwrap().is_none());
-    let mut extended = OpenRequestTextV1 {
-        base,
-        text_async: std::ptr::null(),
+fn services_are_bounded_and_versioned() {
+    let mut r: OpenRequest = unsafe { std::mem::zeroed() };
+    r.header = Header::of::<OpenRequest>();
+    assert_eq!(ABI_VERSION, 4);
+    assert!(unsafe { r.async_text() }.unwrap().is_none());
+    let dirs = HostDirectoriesV1 {
+        cache_directory: Bytes::new(b"/cache"),
+        data_directory: Bytes::EMPTY,
     };
-    extended.base.header = Header::of::<OpenRequestTextV1>();
-    // A core built against the base accepts the extended host allocation.
-    assert!(extended.base.header.accepts::<OpenRequest>());
-    assert!(unsafe { extended.base.async_text() }.unwrap().is_none());
-    let mut service: AsyncTextServiceV1 = unsafe { std::mem::zeroed() };
-    service.version = 1;
-    service.size = std::mem::size_of::<AsyncTextServiceV1>() as u32;
-    extended.text_async = &service;
-    assert!(matches!(
-        unsafe { extended.base.async_text() },
-        Err(INVALID_ARGUMENT)
-    ));
-}
-
-#[test]
-fn directory_tail_is_size_gated_and_preserves_text_and_gpu_prefixes() {
-    let mut base: OpenRequest = unsafe { std::mem::zeroed() };
-    base.header = Header::of::<OpenRequest>();
+    let row = ServiceEntry::new(DIRECTORIES_SERVICE, 1, &dirs);
+    let rows = [row, row];
+    r.services = rows.as_ptr();
+    r.service_count = 1;
+    let query = |r: &OpenRequest| unsafe { r.service::<HostDirectoriesV1>(DIRECTORIES_SERVICE, 1) };
+    assert_eq!(query(&r), Ok(Some(std::ptr::from_ref(&dirs))));
     assert!(
-        unsafe { OpenRequestDirectoriesV1::from_request(&base) }
+        unsafe { r.service::<HostDirectoriesV1>(DIRECTORIES_SERVICE, 2) }
             .unwrap()
             .is_none()
     );
-    let mut request = OpenRequestDirectoriesV1 {
-        gpu: OpenRequestGpuV1 {
-            text: OpenRequestTextV1 {
-                base,
-                text_async: std::ptr::null(),
-            },
-            gpu_scene: std::ptr::null(),
-        },
-        cache_directory: Bytes::new(b"/private/cache"),
-        data_directory: Bytes::new(b"/private/files"),
-    };
-    request.gpu.text.base.header = Header::of::<OpenRequestGpuV1>();
-    let raw = std::ptr::from_ref(&request).cast::<OpenRequest>();
-    assert!(
-        unsafe { OpenRequestDirectoriesV1::from_request(raw) }
-            .unwrap()
-            .is_none()
-    );
-    request.gpu.text.base.header = Header::of::<OpenRequestDirectoriesV1>();
-    let raw = std::ptr::from_ref(&request).cast::<OpenRequest>();
-    assert!(unsafe { OpenRequest::gpu_scene(raw) }.unwrap().is_none());
-    assert!(unsafe { (*raw).async_text() }.unwrap().is_none());
-    let dirs = unsafe { OpenRequestDirectoriesV1::from_request(raw) }
-        .unwrap()
-        .unwrap();
+    r.service_count = 2;
+    assert_eq!(query(&r), Err(INVALID_ARGUMENT));
+    r.service_count = 65;
+    assert_eq!(query(&r), Err(INVALID_ARGUMENT));
+    r.header.version = 3;
+    assert!(!r.header.accepts::<OpenRequest>());
+    let service: AsyncTextServiceV1 = unsafe { std::mem::zeroed() };
+    let text = ServiceEntry::new(TEXT_ASYNC_SERVICE, 1, &service);
+    r.header.version = 4;
+    r.services = &text;
+    r.service_count = 1;
+    assert!(matches!(unsafe { r.async_text() }, Err(INVALID_ARGUMENT)));
     assert_eq!(
-        unsafe { dirs.cache_directory.text(MAX_HOST_DIRECTORY_BYTES) },
-        Ok("/private/cache")
-    );
-    assert_eq!(
-        unsafe { dirs.data_directory.text(MAX_HOST_DIRECTORY_BYTES) },
-        Ok("/private/files")
+        CooperativePumpV1 {
+            header: CooperativePumpV1::HEADER,
+            advance: None
+        }
+        .validate(),
+        Err(UNSUPPORTED)
     );
 }

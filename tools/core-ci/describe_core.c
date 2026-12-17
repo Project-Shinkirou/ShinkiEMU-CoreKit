@@ -61,22 +61,34 @@ int main(int argc, char **argv) {
     const ShinkiEmuCoreApi *api = NULL;
     if (!query || query(ShinkiEmuABI_VERSION, &api) != ShinkiEmuOK || !api ||
         api->header.version != ShinkiEmuABI_VERSION || api->header.size < sizeof(*api) ||
-        !api->initialize || !api->describe || !api->extension) {
-        fputs("Missing native ABI v3 query table\n", stderr);
+        api->layout != ShinkiEmuCORE_LAYOUT || !api->describe || !api->extension ||
+        !api->open || !api->input || !api->state || !api->cancel || !api->close) {
+        fputs("Missing native ABI v4 query table\n", stderr);
         return 4;
     }
     static const ShinkiEmuDiagnostics diagnostics = {
         {sizeof(ShinkiEmuDiagnostics), ShinkiEmuABI_VERSION}, NULL, emit, flush,
     };
-    if (api->initialize(&diagnostics, NULL) != ShinkiEmuOK) {
-        fputs("Native ABI v3 diagnostics initialization failed\n", stderr);
+    static const uint8_t diagnostics_id[] = "shinki.emu.diagnostics";
+    const ShinkiEmuBytes key = {diagnostics_id, sizeof(diagnostics_id) - 1};
+    const void *raw = NULL;
+    const ShinkiEmuStatus rc = api->extension(key, 1, &raw);
+    const ShinkiEmuDiagnosticsSinkV1 *sink = raw;
+    if (rc == ShinkiEmuOK) {
+        if (!sink || sink->header.version != 1 || sink->header.size < sizeof(*sink) ||
+            !sink->initialize || sink->initialize(&diagnostics, NULL) != ShinkiEmuOK) {
+            fputs("Invalid diagnostics sink or initialization failure\n", stderr);
+            return 5;
+        }
+    } else if (rc != ShinkiEmuUNSUPPORTED || raw) {
+        fputs("Native ABI v4 diagnostics initialization failed\n", stderr);
         return 5;
     }
 
     ShinkiEmuDescriptor desc = {0};
     if (api->describe(&desc, NULL) != ShinkiEmuOK ||
         desc.header.version != ShinkiEmuABI_VERSION || desc.header.size < sizeof(desc)) {
-        fputs("Native describe did not return an ABI v3 descriptor\n", stderr);
+        fputs("Native describe did not return an ABI v4 descriptor\n", stderr);
         return 5;
     }
     if (!(check("plugin_id", desc.plugin_id, expected[0]) &

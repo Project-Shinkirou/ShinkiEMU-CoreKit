@@ -204,6 +204,8 @@ unsafe extern "C" fn destroy(context: *mut c_void, target: u64) {
 
 fn open_prefix() -> OpenRequest {
     OpenRequest {
+        services: ptr::null(),
+        service_count: 0,
         header: Header::of::<OpenRequest>(),
         game_path: Bytes::EMPTY,
         session_epoch: 23,
@@ -243,7 +245,21 @@ unsafe extern "C" fn unsupported(_: *mut c_void, _: u64, _: *mut u64, _: *mut Er
     UNSUPPORTED
 }
 
-fn supplied_host(request: &OpenRequestGpuV1) -> GpuSceneHost {
+fn supplied_host(table: *const GpuSceneServiceV1) -> GpuSceneHost {
+    supplied_with_asset(table, None)
+}
+fn supplied_with_asset(
+    table: *const GpuSceneServiceV1,
+    filter: Option<&AssetUpscaleV1>,
+) -> GpuSceneHost {
+    let mut service = vec![ServiceEntry::new(GPU_SCENE_SERVICE, 1, unsafe { &*table })];
+    if let Some(filter) = filter {
+        service.push(ServiceEntry::new(ASSET_UPSCALE_SERVICE, 1, filter));
+    }
+    let mut raw = open_prefix();
+    raw.services = service.as_ptr();
+    raw.service_count = service.len();
+    let request = &raw;
     let base = ptr::from_ref(request).cast::<OpenRequest>();
     unsafe { GpuSceneHost::from_request(base) }
         .unwrap()
@@ -284,7 +300,7 @@ unsafe extern "C" fn register_asset(
 }
 
 #[test]
-fn asset_filter_negotiates_v1_v2_and_v3_tables() {
+fn upscale_is_independent_of_scene_revision() {
     use std::mem::size_of;
 
     let probe = Mutex::new(HostProbe::default());
@@ -304,33 +320,17 @@ fn asset_filter_negotiates_v1_v2_and_v3_tables() {
         },
         present_raster: Some(asset_raster_stub),
     };
-    let mut v3 = GpuSceneServiceV3 {
-        base: v2,
+    let upscale = AssetUpscaleV1 {
         register_filtered_asset: Some(register_asset),
-    };
-    v3.base.base.size = size_of::<GpuSceneServiceV3>() as u32;
-    let v3_without_callback = GpuSceneServiceV3 {
-        register_filtered_asset: None,
-        ..v3
-    };
-    let mut base = open_prefix();
-    base.header = Header::of::<OpenRequestGpuV1>();
-    let mut request = OpenRequestGpuV1 {
-        text: OpenRequestTextV1 {
-            base,
-            text_async: ptr::null(),
-        },
-        gpu_scene: &v1,
     };
     let texture = TextureFrame::from_vec(RASTER.width, RASTER.height, CHECKPOINT.to_vec()).unwrap();
     for (table, raster, filter) in [
         (ptr::from_ref(&v1), false, false),
         (ptr::from_ref(&v2).cast(), true, false),
-        (ptr::from_ref(&v3_without_callback).cast(), true, false),
-        (ptr::from_ref(&v3).cast(), true, true),
+        (ptr::from_ref(&v1), false, true),
+        (ptr::from_ref(&v2).cast(), true, true),
     ] {
-        request.gpu_scene = table;
-        let host = supplied_host(&request);
+        let host = supplied_with_asset(table, filter.then_some(&upscale));
         assert_eq!(host.present_raster.is_some(), raster);
         let output = SceneOutput::try_hosted(Some(host), SceneRequirements::Sprites)
             .unwrap()
@@ -459,23 +459,12 @@ fn asset_decode_validates_metadata_and_retains_source_pixels() {
 
 #[test]
 fn client_preserves_scene_order_and_captures_only_on_request() {
-    let mut base = open_prefix();
+    let base = open_prefix();
     assert!(
         unsafe { GpuSceneHost::from_request(&base) }
             .unwrap()
             .is_none()
     );
-    base.header = Header::of::<OpenRequestTextV1>();
-    let mut text = OpenRequestTextV1 {
-        base,
-        text_async: ptr::null(),
-    };
-    assert!(
-        unsafe { GpuSceneHost::from_request(ptr::from_ref(&text).cast()) }
-            .unwrap()
-            .is_none()
-    );
-
     let probe = Mutex::new(HostProbe::default());
     let service = GpuSceneServiceV1 {
         version: GPU_SCENE_VERSION,
@@ -486,22 +475,18 @@ fn client_preserves_scene_order_and_captures_only_on_request() {
         capture: Some(capture),
         destroy: Some(destroy),
     };
-    text.base.header = Header::of::<OpenRequestGpuV1>();
+
     let unsupported_service = GpuSceneServiceV1 {
         create: Some(unsupported),
         ..service
     };
-    let request = OpenRequestGpuV1 {
-        text,
-        gpu_scene: &unsupported_service,
-    };
-    assert!(supplied_host(&request).create().unwrap().is_none());
-
-    let request = OpenRequestGpuV1 {
-        text,
-        gpu_scene: &service,
-    };
-    let host = supplied_host(&request);
+    assert!(
+        supplied_host(&unsupported_service)
+            .create()
+            .unwrap()
+            .is_none()
+    );
+    let host = supplied_host(&service);
     std::thread::scope(|scope| {
         let probe = &probe;
         scope
