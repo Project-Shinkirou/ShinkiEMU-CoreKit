@@ -14,7 +14,7 @@ export default async function init({module_or_path}) {
 
 // One cooperative session per WebAssembly instance. Both Rust and libretro
 // producers keep their own media layout and can intercept device shortcuts.
-export function openSession(host, {flush, shortcut, periodic = false} = {}) {
+export function openSession(host, {flush, shortcut, boolSettings = [], periodic = false} = {}) {
   const m = instance()
   const failure = () => Error(m.UTF8ToString?.(m._lastError()) || 'CoreKit session failed')
   m.menu = []
@@ -31,6 +31,40 @@ export function openSession(host, {flush, shortcut, periodic = false} = {}) {
       try { slot.resolve(JSON.parse(data)) }
       catch(e) { slot.reject(e) }
     }
+  }
+  if (host.asyncText) m.requestText = batch => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = ({data}) => {
+      channel.port1.close()
+      if (m.textBatch !== batch) return
+      try {
+        const encoder = new TextEncoder()
+        let total = 0
+        batch.rows = batch.items.map(({id}) => {
+          const text = data?.[id]
+          if (typeof text !== 'string' || text.includes('\0')) throw Error('Invalid text')
+          const row = encoder.encode(text)
+          total += row.length
+          if (total > 1048576) throw Error('Too much text')
+          return row
+        })
+        batch.bytes = {length:total}
+      } catch { batch.failed = true }
+    }
+    postMessage({type:'async-text',batch},[channel.port2])
+    batch.port = channel.port1
+  }
+  m.onCaption ??= (text,draft) => postMessage({type:'caption', text, draft})
+  for (const id of boolSettings) {
+    const value = host.settings?.[id]
+    if (typeof value !== 'boolean') continue
+    const bytes = new TextEncoder().encode(id)
+    const p = m._malloc(bytes.length)
+    if (!p) throw Error('Configuration allocation failed')
+    try {
+      m.HEAPU8.set(bytes,p)
+      if (m._configureBool(p,bytes.length,Number(value))) throw Error('Invalid boolean setting')
+    } finally { m._free(p) }
   }
   if (m._start()) throw failure()
   const ctx = host.canvas.getContext('2d')
@@ -80,7 +114,12 @@ export function openSession(host, {flush, shortcut, periodic = false} = {}) {
       ready = true
       draw()
     },
+    gamepad: !!m._hasGamepad(),
     input(kind, x, y, code) {
+      if (kind === 8) {
+        if (!done) m._sendKey(kind,x,0,code)
+        return
+      }
       if (done || !scale || shortcut?.(kind, code)) return
       m._sendKey(kind, (x - left) / scale, (y - top) / scale, code)
     },

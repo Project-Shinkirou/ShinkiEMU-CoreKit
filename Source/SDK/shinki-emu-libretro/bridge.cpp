@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -43,6 +44,7 @@ struct Session {
   retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
   map<string, string> options;
   array<int16_t, RETROK_LAST> keys{};
+  array<int16_t, 20> pad{};
   int wheel = 0;
   int mx = 0, my = 0, buttons = 0;
   double x = 0, y = 0;
@@ -237,14 +239,15 @@ int16_t input(unsigned port, unsigned device, unsigned index, unsigned id) {
         {{RETROK_f, RETROK_h}, {RETROK_t, RETROK_g}},
         {{RETROK_j, RETROK_l}, {RETROK_i, RETROK_k}}};
     const auto *keys = axes[index][id];
-    return (s->keys[keys[1]] - s->keys[keys[0]]) * 32767;
+    const int direction = s->keys[keys[1]] - s->keys[keys[0]];
+    return direction ? direction * 32767 : s->pad[16 + index * 2 + id];
   }
   if (device == RETRO_DEVICE_JOYPAD) {
     static const int map[] = {
         RETROK_z,    RETROK_a,    RETROK_ESCAPE, RETROK_RETURN, RETROK_UP,
         RETROK_DOWN, RETROK_LEFT, RETROK_RIGHT,  RETROK_x,      RETROK_s, RETROK_q, RETROK_e};
-    if (id < std::size(map))
-      return s->keys[map[id]];
+    if (id < 16)
+      return s->pad[id] || (id < std::size(map) && s->keys[map[id]]);
   }
   return 0;
 }
@@ -436,6 +439,12 @@ int send(S h, const ShinkiEmuInputEvent *events, size_t n, E *) {
       {"ShiftLeft", 304}, {"ControlLeft", 306}, {"F12", 293}};
   for (size_t i = 0; i < n; i++) {
     auto &e = events[i];
+    if (e.kind == 0x10001) {
+      if (e.button >= s->pad.size() || !std::isfinite(e.x) || e.x < -1 || e.x > 1)
+        return ShinkiEmuINVALID_ARGUMENT;
+      s->pad[e.button] = e.button < 16 ? e.x > 0.5 : std::lround(e.x * 32767);
+      continue;
+    }
     if (e.kind == 1) {
       auto k = str(e.physical_key);
       int key = k.size() == 4 && k.substr(0, 3) == "Key"     ? tolower(k[3])
@@ -463,7 +472,8 @@ int send(S h, const ShinkiEmuInputEvent *events, size_t n, E *) {
       else
         s->buttons &= ~bit;
     }
-    if (e.kind == 5 && !e.window.focused) {
+    if (e.kind == 5 && (!e.window.focused || e.window.suspended)) {
+      s->pad.fill(0);
       s->keys.fill(0);
       s->buttons = 0;
       s->located = false;
@@ -579,6 +589,8 @@ int ext(B key, uint32_t v, const void **out) {
   static const ShinkiEmuCpuFrameV1 videoOut{{sizeof(videoOut), 1}, frame};
   static const ShinkiEmuSessionControlV1 commands{{sizeof(commands), 1}, control};
   const auto name = str(key);
+  static const ShinkiEmuHeader gamepad{sizeof(ShinkiEmuHeader),1};
+  if (name == "shinki.emu.gamepad") *out = &gamepad;
   if (name == "shinki.emu.probe") *out = &detector;
   if (name == "shinki.emu.cpu_frame") *out = &videoOut;
   if (name == "shinki.emu.session_control") *out = &commands;

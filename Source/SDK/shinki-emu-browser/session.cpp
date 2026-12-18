@@ -1,6 +1,7 @@
 #include <shinki_emu.h>
 #include <shinki_emu_caption.h>
 #include <string>
+#include <vector>
 using CaptionV1 = ShinkiEmuCaptionV1;
 #include <algorithm>
 #include <cstring>
@@ -14,7 +15,112 @@ static ShinkiEmuFrameSurface frame;
 static ShinkiEmuError error;
 EM_JS(void, caption, (const uint8_t *p, int n, int draft),
       { Module.onCaption(UTF8ToString(p, n), draft); });
+EM_JS(void, presentView, (const char *epoch,const char *seq,int stable,const uint8_t *p,unsigned n), {
+  postMessage({type:"caption-view",epoch:UTF8ToString(epoch),seq:UTF8ToString(seq),
+                stable:!!stable,data:UTF8ToString(p,n)});
+});
+static std::vector<std::pair<std::string,bool>> boolSettings;
 static unsigned sessionEpoch;
+template<bool Stable>
+static void present(void *,uint64_t session,uint64_t epoch,uint64_t seq,
+                    ShinkiEmuBytes view,ShinkiEmuBytes) {
+  if(session!=sessionEpoch || !view.data || view.len>65536)return;
+  presentView(std::to_string(epoch).c_str(),std::to_string(seq).c_str(),
+              Stable,view.data,view.len);
+}
+// One cooperative session runs on this Worker. Never retain borrowed text
+// buffers across a yield. IDs are serialized as decimal strings for JS.
+namespace text_bridge {
+struct Slot {
+  uint64_t epoch{}, id{};
+  std::vector<uint64_t> ids;
+  bool matches(uint64_t session, uint64_t generation, uint64_t token) const {
+    return session == sessionEpoch && generation == epoch && token && token == id;
+  }
+};
+static Slot slot;
+EM_JS(int, enabled, (), { return typeof Module.requestText === "function"; });
+EM_JS(void, begin, (const char *s, const char *epoch, const char *token), {
+  Module.textBatch = {session_epoch:UTF8ToString(s),context_epoch:UTF8ToString(epoch),
+                      request_id:UTF8ToString(token),items:[]};
+});
+EM_JS(void, append, (const char *id, unsigned kind, const uint8_t *data, unsigned len), {
+  Module.textBatch.items.push({id:UTF8ToString(id),kind,text:UTF8ToString(data,len)});
+});
+EM_JS(void, startRequest, (), { Module.requestText(Module.textBatch); });
+EM_JS(void, drop, (), {
+  Module.textBatch?.port?.close();
+  Module.textBatch = null;
+});
+EM_JS(int, size, (), {
+  const b=Module.textBatch;
+  return !b || b.failed ? -2 : b.bytes ? b.bytes.length : -1;
+});
+EM_JS(unsigned, copy, (unsigned index, uint8_t *dst), {
+  const row=Module.textBatch.rows[index];
+  HEAPU8.set(row,dst);
+  return row.length;
+});
+static int submit(void *,const ShinkiEmuTextRequest *req,ShinkiEmuError *) {
+  if (!req || req->session_epoch!=sessionEpoch || !req->context_epoch ||
+      !req->request_id || !req->items || !req->item_count || req->item_count>128)
+    return ShinkiEmuINVALID_ARGUMENT;
+  if (slot.id) return slot.matches(req->session_epoch,req->context_epoch,req->request_id)
+      ? ShinkiEmuOK : ShinkiEmuINVALID_STATE;
+  if (req->context_epoch < slot.epoch) return ShinkiEmuCANCELLED;
+  Slot next{req->context_epoch,req->request_id,{}};
+  size_t total=0;
+  for(size_t i=0;i<req->item_count;++i) {
+    const auto &item=req->items[i];
+    if (!item.text.data || item.text.len>1048576-total || item.reserved ||
+        item.kind<1 || item.kind>3 ||
+        std::find(next.ids.begin(),next.ids.end(),item.id)!=next.ids.end())
+      return ShinkiEmuINVALID_ARGUMENT;
+    total+=item.text.len;
+    next.ids.push_back(item.id);
+  }
+  slot=std::move(next);
+  begin(std::to_string(sessionEpoch).c_str(),std::to_string(slot.epoch).c_str(),
+        std::to_string(slot.id).c_str());
+  for(size_t i=0;i<req->item_count;++i) {
+    const auto &v=req->items[i];
+    append(std::to_string(v.id).c_str(),v.kind,v.text.data,v.text.len);
+  }
+  startRequest();
+  return ShinkiEmuOK;
+}
+static int release(void *,uint64_t s,uint64_t e,uint64_t id) {
+  if(!slot.matches(s,e,id)) return ShinkiEmuCANCELLED;
+  slot.id=0;
+  slot.ids.clear();
+  drop();
+  return ShinkiEmuOK;
+}
+static int poll(void *,uint64_t s,uint64_t e,uint64_t id,ShinkiEmuTextResult *out,ShinkiEmuError *) {
+  if(!slot.matches(s,e,id)) return ShinkiEmuCANCELLED;
+  if(!out) return ShinkiEmuINVALID_ARGUMENT;
+  const int n=size();
+  if(n==-1) return ShinkiEmuPENDING;
+  if(n<0){release(nullptr,s,e,id);return ShinkiEmuCANCELLED;}
+  out->byte_count=n;
+  out->item_count=slot.ids.size();
+  if(out->byte_capacity<out->byte_count||out->item_capacity<out->item_count)
+    return ShinkiEmuCAPACITY;
+  if(!out->items||(!out->bytes&&n)) return ShinkiEmuINVALID_ARGUMENT;
+  size_t at=0;
+  for(size_t i=0;i<slot.ids.size();++i) {
+    auto len=copy(i,out->bytes ? out->bytes+at : nullptr);
+    out->items[i]={slot.ids[i],at,len};
+    at+=len;
+  }
+  return ShinkiEmuOK;
+}
+static void invalidate(void *,uint64_t s,uint64_t e) {
+  if(s==sessionEpoch&&e>slot.epoch){drop();slot={e,0,{}};}
+}
+static const ShinkiEmuAsyncTextServiceV1 service{
+    1,sizeof(ShinkiEmuAsyncTextServiceV1),nullptr,submit,poll,release,release,invalidate};
+}
 static int problem;
 static const ShinkiEmuCallbackV1 *callbacks;
 EM_JS(void, bindCallback, (unsigned index, const uint8_t *name, unsigned len), {
@@ -51,7 +157,15 @@ EMSCRIPTEN_KEEPALIVE const char *lastError() {
 }
 EMSCRIPTEN_KEEPALIVE int statusCode() { return problem; }
 EMSCRIPTEN_KEEPALIVE void *sessionHandle() { return result.session; }
+EMSCRIPTEN_KEEPALIVE int configureBool(const char *key, unsigned len, unsigned value) {
+  if (!key || !len || len > 128 || value > 1 || boolSettings.size() >= 64)
+    return ShinkiEmuINVALID_ARGUMENT;
+  boolSettings.emplace_back(std::string(key,len),value != 0);
+  return ShinkiEmuOK;
+}
 EMSCRIPTEN_KEEPALIVE int start() {
+  auto settings=std::move(boolSettings);
+  boolSettings.clear();
   if (shinki_emu_query(ShinkiEmuABI_VERSION, &api) || !api || api->layout != ShinkiEmuCORE_LAYOUT)
     return 1;
   const void *raw = nullptr;
@@ -86,6 +200,16 @@ EMSCRIPTEN_KEEPALIVE int start() {
   ShinkiEmuOpenRequest req{};
   req.header = {sizeof(req), 4};
   req.game_path = bytes("/game");
+  std::vector<ShinkiEmuConfigEntry> config;
+  for(const auto &[key,value]:settings){
+    ShinkiEmuConfigEntry field{};
+    field.id=bytes(key.c_str());
+    field.value.kind=ShinkiEmuVALUE_BOOL;
+    field.value.integer=value;
+    config.push_back(field);
+  }
+  req.configuration=config.data();
+  req.configuration_count=config.size();
   req.session_epoch = ++sessionEpoch;
   req.window.drawable_width = 800;
   req.window.drawable_height = 600;
@@ -99,9 +223,14 @@ EMSCRIPTEN_KEEPALIVE int start() {
     if (!sink || !sink->initialize || sink->initialize(&log, &error)) return 4;
   }
   ShinkiEmuCallbackV1 host{{sizeof(host),1},nullptr,nullptr,0,receive};
-  ShinkiEmuServiceEntry entries[]{entry,{bytes("shinki.emu.callback"),1,sizeof(host),&host}};
+  CaptionV1 view{nullptr,present<true>,present<false>};
+  ShinkiEmuServiceEntry entries[4]{entry,{bytes("shinki.emu.caption"),2,sizeof(view),&view}};
   req.services = entries;
-  req.service_count = 1;
+  req.service_count = 2;
+  text_bridge::slot={};
+  if(text_bridge::enabled())
+    entries[req.service_count++]={bytes("shinki.emu.async_text"),1,
+        sizeof(text_bridge::service),&text_bridge::service};
   if (!api->extension(bytes("shinki.emu.callback"),1,&raw)) {
     callbacks = static_cast<const ShinkiEmuCallbackV1 *>(raw);
     if (!callbacks || callbacks->header.version != 1 || callbacks->header.size < sizeof(*callbacks)
@@ -112,7 +241,7 @@ EMSCRIPTEN_KEEPALIVE int start() {
       if (method.version == 1 && method.name.data && method.name.len <= 128)
         bindCallback(i,method.name.data,method.name.len);
     }
-    req.service_count++;
+    entries[req.service_count++]={bytes("shinki.emu.callback"),1,sizeof(host),&host};
   }
   if (api->extension(bytes("shinki.emu.cpu_frame"), 1, &raw))
     return 8;
@@ -141,8 +270,23 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *step(double ms) {
 }
 EMSCRIPTEN_KEEPALIVE unsigned width() { return frame.info.raster.width; }
 EMSCRIPTEN_KEEPALIVE unsigned height() { return frame.info.raster.height; }
+EMSCRIPTEN_KEEPALIVE int hasGamepad() {
+  const void *raw = nullptr;
+  const char name[]="shinki.emu.gamepad";
+  if(!api || api->extension({(const uint8_t*)name,sizeof(name)-1},1,&raw) || !raw) return 0;
+  auto marker=static_cast<const ShinkiEmuHeader*>(raw);
+  return marker->size >= sizeof(*marker) && marker->version == 1;
+}
 EMSCRIPTEN_KEEPALIVE void sendKey(int kind, double x, double y, int code) {
   ShinkiEmuInputEvent e{};
+  if(kind==8){
+    if(!result.session || !hasGamepad()) return;
+    e.kind=0x10001;
+    e.button=code;
+    e.x=x;
+    api->input(result.session,&e,1,&error);
+    return;
+  }
   e.displayed = frame.identity;
   e.x = x;
   e.y = y;
@@ -198,6 +342,8 @@ EMSCRIPTEN_KEEPALIVE void finish() {
   frame = {};
   if (result.session)
     api->close(result.session, &error);
+  text_bridge::drop();
+  text_bridge::slot={};
   result = {};
   problem = 0;
 }

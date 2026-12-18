@@ -33,3 +33,29 @@ Bind a copy of the core endpoint to the returned session. The host may pass its 
 CALL, RETURN and CANCEL share the same callback. The immediate status reports delivery. A reply carries a separate status and payload, so the JSON value false is a valid result. Never wait inside the entry point. Enqueue results on the receiving side. Reject nested state changes even when the outer call can use them. Revalidate context before applying a reply. Drop stale results and cancel outstanding work before close. A PE or WASM pointer never crosses a worker boundary.
 
 See the independent Lucifen adapter for optional pause, safe save-menu requests, and a read-only callback. The Emscripten session bridge in `Source/SDK/shinki-emu-browser` is shared by Rust and libretro producers. The desktop Luau execution path and the browser bridge do not yet expose the same set of services.
+
+## Optional gamepad input
+
+A core that returns a static Header of version 1 for `shinki.emu.gamepad` accepts
+additional InputEvent kind 0x10001 on port zero. The existing array stride stays
+unchanged. For button numbers 0 through 15 (libretro joypad order), x is 0 or 1.
+For numbers 16 through 19, x is the signed normalized left X, left Y, right X
+or right Y respectively. Positive Y points down. Drop held state on focus loss,
+suspension or disconnect. Hosts must negotiate the marker before emitting this kind.
+
+## Optional caption snapshots
+
+Use only the highest supported version of the host service `shinki.emu.caption`.
+Version 1 accepts plain text. Version 2 uses the same table layout, with a bounded
+UTF-8 JSON snapshot in the source argument and empty translated bytes. Publish
+commits a view and preview only displays it. The session, context and sequence
+are passed separately. Increment the sequence on each new visible ordering.
+The host tracks lines by ID and source revision, not position. Use a stable
+decimal string ID per occurrence. An empty lines array clears the visible view.
+
+```json
+{"history":false,"lines":[{"id":"12","revision":0,"speaker":"A","text":"Hello"}]}
+```
+
+A view is limited to 64 KiB and 128 lines. Reuse IDs in the history view.
+Change context on loading a save so old results can never update new text.
