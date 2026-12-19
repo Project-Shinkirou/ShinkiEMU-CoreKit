@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "caption_snapshot.hpp"
 #include "vfs.hpp"
 #include <algorithm>
 #include <array>
@@ -51,6 +52,8 @@ struct Session {
   bool located = false;
   retro_disk_control_callback disk{};
   CaptionV1 captions{};
+  bool useView = false;
+  uint64_t captionEpoch = 1;
   string line, last, displayed;
   int stable = 0;
   vector<int16_t> samples;
@@ -258,11 +261,14 @@ void onText(const char *t) {
     s->stable = 0;
   }
 }
-void publish(Session *s) {
-  if (s->captions.publish)
-    s->captions.publish(s->captions.context, s->epoch, 1, s->seq,
-                        spanOf(s->last), {});
+void sendCaption(Session *s, bool stable, const string &text) {
+  auto callback = stable ? s->captions.publish : s->captions.preview;
+  if (!callback) return;
+  const auto json = s->useView ? retro_caption::snapshot(s->seq, text) : string{};
+  callback(s->captions.context, s->epoch, s->captionEpoch, s->seq,
+           spanOf(s->useView ? json : text), {});
 }
+void publish(Session *s) { sendCaption(s, true, s->last); }
 void tick(Session *s) {
   retro_run();
   s->wheel = 0;
@@ -271,14 +277,12 @@ void tick(Session *s) {
     producer.flush();
   if (!s->line.empty() && s->line != s->displayed) {
     s->displayed = s->line;
-    if (s->captions.preview)
-      s->captions.preview(s->captions.context, s->epoch, 1, s->seq + 1,
-                          spanOf(s->displayed), {});
+    ++s->seq;
+    sendCaption(s, false, s->displayed);
   }
   if (!s->line.empty() && ++s->stable >= 10) {
     s->last = std::move(s->line);
     s->line.clear();
-    ++s->seq;
     publish(s);
   }
 #ifndef __EMSCRIPTEN__
@@ -344,10 +348,13 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
       throw 1;
     for (size_t i = 0; i < r->service_count; i++) {
       auto &e = r->services[i];
-      if (e.version != 1 || !e.table)
+      if ((e.version != 1 && e.version != 2) || !e.table ||
+          e.size < sizeof(CaptionV1) || str(e.name) != "shinki.emu.caption")
         continue;
-      if (str(e.name) == "shinki.emu.caption" && e.size >= sizeof(CaptionV1))
-        s->captions = *(const CaptionV1 *)e.table;
+      const auto &api = *static_cast<const CaptionV1 *>(e.table);
+      if (!api.publish || s->useView) continue;
+      s->captions = api;
+      s->useView = e.version == 2;
     }
     for (auto opt = producer.defaults; opt && opt->key; ++opt)
       s->options.emplace(opt->key, opt->value);
@@ -576,8 +583,10 @@ int control(S h, uint32_t cmd, E *) {
   s->line.clear();
   s->last.clear();
   s->displayed.clear();
+  ++s->captionEpoch;
   ++s->seq;
   publish(s);
+  if (producer.hook) producer.hook(onText);
   s->samples.clear();
   return 0;
 }
