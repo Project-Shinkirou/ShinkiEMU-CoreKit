@@ -17,6 +17,10 @@ export default async function init({module_or_path}) {
 export function openSession(host, {flush, shortcut, boolSettings = [], periodic = false} = {}) {
   const m = instance()
   const failure = () => Error(m.UTF8ToString?.(m._lastError()) || 'CoreKit session failed')
+  if (m.activeSession) throw Error('Session already open')
+  const ctx = host.canvas.getContext('2d')
+  if (!ctx) throw Error('Canvas unavailable')
+  const frame = new OffscreenCanvas(1, 1)
   m.menu = []
   m.methods = new Map()
   const pending = new Map()
@@ -32,6 +36,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
       catch(e) { slot.reject(e) }
     }
   }
+  m.requestText = undefined
   if (host.asyncText) m.requestText = batch => {
     const channel = new MessageChannel()
     channel.port1.onmessage = ({data}) => {
@@ -67,12 +72,11 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
     } finally { m._free(p) }
   }
   if (m._start()) throw failure()
-  const ctx = host.canvas.getContext('2d')
-  const frame = new OffscreenCanvas(1, 1)
+  m.activeSession = true
   let paused = false, done = false, closed = false
   let scale = 1, left = 0, top = 0, lastSync = 0, ready = false
   function draw() {
-    if (!ready) return
+    if (done || !ready) return
     const {width, height} = host.canvas
     scale = Math.min(width / frame.width, height / frame.height)
     left = (width - frame.width * scale) / 2
@@ -92,6 +96,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
     }
     pending.clear()
     m._finish()
+    m.activeSession = false
     flush?.()
   }
   return {
@@ -149,7 +154,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
     },
     menuActions: () => m.menu,
     control(id) {
-      if (!m.menu.some(a => a.control === id) || m._sendControl(id))
+      if (done || !m.menu.some(a => a.control === id) || m._sendControl(id))
         throw Error('Action unavailable')
     },
     pause(mask) {

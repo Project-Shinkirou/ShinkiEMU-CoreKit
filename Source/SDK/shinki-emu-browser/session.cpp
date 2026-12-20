@@ -164,17 +164,28 @@ EMSCRIPTEN_KEEPALIVE int configureBool(const char *key, unsigned len, unsigned v
   return ShinkiEmuOK;
 }
 EMSCRIPTEN_KEEPALIVE int start() {
+  if (result.session) return ShinkiEmuINVALID_ARGUMENT;
+  error = {};
+  api = nullptr;
+  pauseApi = nullptr;
+  actions = nullptr;
+  callbacks = nullptr;
   auto settings=std::move(boolSettings);
   boolSettings.clear();
-  if (shinki_emu_query(ShinkiEmuABI_VERSION, &api) || !api || api->layout != ShinkiEmuCORE_LAYOUT)
-    return 1;
+  if (shinki_emu_query(ShinkiEmuABI_VERSION, &api) || !api ||
+      api->header.version != ShinkiEmuABI_VERSION || api->header.size < sizeof(*api) ||
+      api->layout != ShinkiEmuCORE_LAYOUT || !api->extension || !api->open ||
+      !api->input || !api->close)
+    return problem = ShinkiEmuINVALID_ARGUMENT;
   const void *raw = nullptr;
   auto bytes = [](const char *t) {
     return ShinkiEmuBytes{(const uint8_t *)t, strlen(t)};
   };
-  if (api->extension(bytes("shinki.emu.cooperative_pump"), 1, &raw))
-    return 2;
-  pump = (const ShinkiEmuCooperativePumpV1 *)raw;
+  if (api->extension(bytes("shinki.emu.cooperative_pump"), 1, &raw) || !raw)
+    return problem = ShinkiEmuUNSUPPORTED;
+  pump = static_cast<const ShinkiEmuCooperativePumpV1 *>(raw);
+  if (pump->header.version != 1 || pump->header.size < sizeof(*pump) || !pump->advance)
+    return problem = ShinkiEmuINVALID_ARGUMENT;
   if (!api->extension(bytes("shinki.emu.session_pause"), 1, &raw))
     pauseApi = static_cast<const ShinkiEmuSessionPauseV1 *>(raw);
   if (!api->extension(bytes("shinki.emu.session_control"), 1, &raw)) {
@@ -198,7 +209,7 @@ EMSCRIPTEN_KEEPALIVE int start() {
   ShinkiEmuServiceEntry entry{bytes("shinki.emu.caption"), 1, sizeof(service),
                               &service};
   ShinkiEmuOpenRequest req{};
-  req.header = {sizeof(req), 4};
+  req.header = {sizeof(req), ShinkiEmuABI_VERSION};
   req.game_path = bytes("/game");
   std::vector<ShinkiEmuConfigEntry> config;
   for(const auto &[key,value]:settings){
@@ -243,10 +254,18 @@ EMSCRIPTEN_KEEPALIVE int start() {
     }
     entries[req.service_count++]={bytes("shinki.emu.callback"),1,sizeof(host),&host};
   }
-  if (api->extension(bytes("shinki.emu.cpu_frame"), 1, &raw))
-    return 8;
+  raw = nullptr;
+  if (api->extension(bytes("shinki.emu.cpu_frame"), 1, &raw) || !raw)
+    return problem = ShinkiEmuUNSUPPORTED;
   videoOut = static_cast<const ShinkiEmuCpuFrameV1 *>(raw);
-  return problem = api->open(&req, &result, &error);
+  if (videoOut->header.version != 1 || videoOut->header.size < sizeof(*videoOut) || !videoOut->frame)
+    return problem = ShinkiEmuINVALID_ARGUMENT;
+  ShinkiEmuOpenResult opened{};
+  problem = api->open(&req, &opened, &error);
+  if (problem) return problem;
+  if (!opened.session) return problem = ShinkiEmuINVALID_ARGUMENT;
+  result = opened;
+  return ShinkiEmuOK;
 }
 EMSCRIPTEN_KEEPALIVE int invoke(unsigned index,unsigned id,const uint8_t *data,unsigned size,unsigned cancel) {
   if (!callbacks || !result.session || index >= callbacks->count || !id ||
@@ -266,6 +285,15 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *step(double ms) {
   frame = {};
   problem = videoOut->frame(result.session, previous, &frame, &error);
   if (problem || frame.state != ShinkiEmuFRAME_READY) return nullptr;
+  // bindings.js constructs a tightly packed ImageData view over this lease.
+  const auto extent = frame.info.raster;
+  const uint64_t row = uint64_t(extent.width) * 4;
+  if (!row || !extent.height || frame.info.pixel_format != ShinkiEmuPIXEL_RGBA8 ||
+      frame.info.stride != row || !frame.cpu.pixels.data ||
+      frame.cpu.pixels.len / row < extent.height) {
+    problem = ShinkiEmuINVALID_ARGUMENT;
+    return nullptr;
+  }
   return frame.cpu.pixels.data;
 }
 EMSCRIPTEN_KEEPALIVE unsigned width() { return frame.info.raster.width; }
@@ -278,6 +306,7 @@ EMSCRIPTEN_KEEPALIVE int hasGamepad() {
   return marker->size >= sizeof(*marker) && marker->version == 1;
 }
 EMSCRIPTEN_KEEPALIVE void sendKey(int kind, double x, double y, int code) {
+  if (!result.session) return;
   ShinkiEmuInputEvent e{};
   if(kind==8){
     if(!result.session || !hasGamepad()) return;
