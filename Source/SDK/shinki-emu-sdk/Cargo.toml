@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "GPL-3.0-only"
 
 [features]
-runtime = ["dep:serde", "dep:shinki-emu-abi"]
+runtime = ["dep:shinki-emu-input", "dep:serde", "dep:shinki-emu-abi"]
 gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
 video = ["dep:roukaku-media", "dep:roukaku-platform", "dep:roukaku-byte-source", "dep:pollster", "dep:symphonia", "dep:plmpeg", "dep:ogg", "dep:oxideav-theora", "dep:tempfile"]
 subtitle = ["dep:roukaku-subtitle"]
@@ -19,6 +19,7 @@ text = ["dep:roukaku-core", "dep:roukaku-text"]
 image = ["dep:image", "dep:lru"]
 
 [dependencies]
+shinki-emu-input = { path = "../shinki-emu-input", optional = true }
 shinki-emu-abi = { path = "../../FamilyApi/shinki-emu-abi", optional = true }
 cpal = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }

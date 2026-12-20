@@ -1,4 +1,6 @@
 //! Optional shared facilities for ported emulator cores, independent of engine sessions.
+#[cfg(feature = "runtime")]
+pub use shinki_emu_input as input;
 #[cfg(feature = "audio")]
 mod audio;
 #[cfg(feature = "audio")]

@@ -4,6 +4,7 @@ exclude = ["ThirdParty/ffmpeg-sys-next"]
 members = [
     "Source/FamilyApi/shinki-emu-abi",
     "Source/SDK/shinki-emu-sdk",
+    "Source/SDK/shinki-emu-input",
     "Source/Tools/shinki-emu-build",
     "Source/SDK/shinki-emu-sdk/native/roukaku-libass",
     "tools/core-ci/core-closure",
@@ -11,6 +12,7 @@ members = [
 default-members = [
     "Source/FamilyApi/shinki-emu-abi",
     "Source/SDK/shinki-emu-sdk",
+    "Source/SDK/shinki-emu-input",
     "Source/Tools/shinki-emu-build",
 ]
 

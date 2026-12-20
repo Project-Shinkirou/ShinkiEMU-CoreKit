@@ -1,0 +1,8 @@
+[package]
+name = "shinki-emu-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shinki-emu-abi = { path = "../../FamilyApi/shinki-emu-abi" }

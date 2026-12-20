@@ -15,6 +15,8 @@ pub use directory::*;
 pub use callback::*;
 mod config;
 mod core;
+pub mod input;
+pub use input::*;
 #[cfg(feature = "diagnostic-bridge")]
 pub mod diagnostic_bridge;
 mod gpu_scene;

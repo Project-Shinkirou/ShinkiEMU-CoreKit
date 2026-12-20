@@ -59,3 +59,21 @@ decimal string ID per occurrence. An empty lines array clears the visible view.
 
 A view is limited to 64 KiB and 128 lines. Reuse IDs in the history view.
 Change context on loading a save so old results can never update new text.
+
+## Optional routed input
+
+Query `shinki.emu.input` version 1 for an immutable `InputV1` table with
+`Header::of::<InputV1>()`. Hosts without this extension still send ordinary
+v4 input. Keep the legacy handler. The SDK exposes the shared types and
+router under `shinki_emu_sdk::input` (runtime feature).
+
+Choose exactly one game touch mode per module. LEGACY preserves pointer
+conversion. CONTACT reports Down, Move, Up or Cancel with a stable active ID.
+GESTURE reports a tap (within 12 logical pixels and 500 ms) or an upward
+swipe over 36 logical pixels at release. ACTION replaces these gestures by
+the profile's nonzero tap / swipe_up codes. No replay as mouse input.
+Mouse and keyboard retain their existing path. PREFER_TOUCH requests a hidden
+pad by default. HANDLE_BACK opts into a separate BACK request even in LEGACY
+mode. Write 1 to handled only after accepting it, otherwise leave zero.
+Dispatch must not run the VM or retain borrowed pointers. Host UI wins hit
+testing. Contacts never transfer owners mid-press. Losing focus cancels them.
