@@ -145,7 +145,7 @@ including products that normally accept prereleases. Pin the reviewed workflow
 and verifier together. Pass the release owner's reviewed public Manager tag
 through `abi4-manager` (CLI `--abi4-manager`). Non-nightly v4 publication requires
 this input and a Manager binary release from 0.6.0 onward. Verify compatibility
-with that exact binary separately. Product versions require SemVer prerelease
-suffixes. Forks retain canonical attribution and tag checks. The publisher
+with that exact binary separately. Product tags must match the verified version and reserve the
+`-abi4` SemVer prerelease identifier (for example `0.2.0-abi4.1`). Forks retain canonical attribution and tag checks. The publisher
 marks previews as GitHub prereleases and checks draft and public readback.
 Nightlies retain their own identity. Do not route previews into the v3 catalog.

@@ -83,7 +83,9 @@ def release_channel(nightly, product, version, manager):
     preview = ABI == "shinki.emu.native.c.v4" and not nightly
     require(not manager or preview, "ABI v4 preview is separate from legacy and nightly channels")
     if preview and product:
-        require("-" in version.split("+", 1)[0], "ABI v4 preview products need a SemVer prerelease")
+        suffix = version.split("+", 1)[0].partition("-")[2]
+        require(suffix == "abi4" or suffix.startswith("abi4."),
+                "ABI v4 preview products require a reserved -abi4.* prerelease")
     prerelease = preview or nightly or (product and "-" in version.split("+", 1)[0])
     return prerelease, preview
 
@@ -136,6 +138,8 @@ def validate(args):
                 and tag == f"nightly-{fork['release_sequence']}-{commit[:12]}",
                 "nightly tag must identify the exact generated revision")
     prerelease, preview = release_channel(nightly, product, version, args.abi4_manager)
+    if preview and product:
+        require(tag == version, "ABI v4 product tag must match the verified preview version")
     return f"{owner}/{name}", tag, commit, uploads, prerelease, preview
 
 

@@ -16,6 +16,8 @@ class Preview(unittest.TestCase):
         self.assertEqual(core.release_channel(True, False, "branch-main-id", None), (True, False))
         with self.assertRaises(ValueError):
             core.release_channel(False, True, "0.2.0+abi4-dev", None)
+        with self.assertRaises(ValueError):
+            core.release_channel(False, True, "0.2.0-beta.1", None)
         with patch.object(core, "ABI", "shinki.emu.native.c.v3"):
             self.assertEqual(core.release_channel(False, False, "branch-main-id", None), (False, False))
             self.assertEqual(core.release_channel(False, True, "1.0.0-beta", None), (True, False))
