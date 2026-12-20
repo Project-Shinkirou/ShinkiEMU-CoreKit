@@ -136,3 +136,16 @@ Review the producer revision, applicable licenses and standalone targets before 
 Use the tag convention in the [organization charter](https://github.com/Project-Shinkirou/.github/blob/main/CHARTER.md): exact SemVer for a product core (`0.1.0-beta.1`) or `<upstream-version>-shinki-<release-sequence>` for a fork (`0.4.0-fix.1-shinki-9`). The embedded package and catalog identity still use their full provenance digest. The tag must name a commit on the owner's default branch. CI validates all standalone ZIPs and checks that a Manager release is public before publishing only those ZIPs.
 
 For local validation without publication, run `publish_core.py --help` for the tag, target list and exact staged artifact arguments. After publication, use the normal metadata review to add the verified owner-repo asset URLs and hashes to the Manager catalog.
+
+### ABI v4 preview releases
+
+Before adopting this revision, deploy the metadata refresh filter that excludes
+the exact marker `<!-- shinki-emu-channel: abi4-preview -->` from legacy feeds,
+including products that normally accept prereleases. Pin the reviewed workflow
+and verifier together. Pass the release owner's reviewed public Manager tag
+through `abi4-manager` (CLI `--abi4-manager`). Non-nightly v4 publication requires
+this input and a Manager binary release from 0.6.0 onward. Verify compatibility
+with that exact binary separately. Product versions require SemVer prerelease
+suffixes. Forks retain canonical attribution and tag checks. The publisher
+marks previews as GitHub prereleases and checks draft and public readback.
+Nightlies retain their own identity. Do not route previews into the v3 catalog.

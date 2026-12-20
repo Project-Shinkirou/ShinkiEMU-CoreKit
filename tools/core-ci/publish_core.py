@@ -11,7 +11,7 @@ import zipfile
 from core_runtime import SCHEMA_V2
 from stage_core import COMMIT, PLATFORMS, SIGNED_RELEASE_PLATFORMS, canonical_version, checked_source
 from stage_core import exact, json_doc, plain, product_version, repo_parts, require
-from stage_core import SCHEMA, tracked_runtime
+from stage_core import ABI, SCHEMA, tracked_runtime
 from verify_core_asset import verify_standalone
 
 ORG = "Project-Shinkirou"
@@ -41,6 +41,21 @@ def public_release(repo, tag, commit):
     return release
 
 
+PREVIEW = "<!-- shinki-emu-channel: abi4-preview -->"
+
+
+def preview_manager(tag):
+    product_version(tag)
+    version = tuple(map(int, tag.split("+")[0].split("-")[0].split(".")))
+    require(version >= (0, 6, 0), "ABI v4 requires a reviewed Manager release from 0.6.0 onward")
+    require_public_repo(MANAGER)
+    release = github(f"repos/{MANAGER}/releases/tags/{quote(tag, safe='')}")
+    require(release["tag_name"] == tag and not release["draft"] and release["published_at"]
+            and any(a["name"].startswith("ShinkiEMU-Manager-") for a in release["assets"]),
+            "expected a published Manager with downloadable binaries")
+    return tag
+
+
 def manager_tag():
     require_public_repo(MANAGER)
     releases = github(f"repos/{MANAGER}/releases?per_page=100")
@@ -62,6 +77,15 @@ def is_manager_release(release):
     except ValueError:
         return False
     return True
+
+
+def release_channel(nightly, product, version, manager):
+    preview = ABI == "shinki.emu.native.c.v4" and not nightly
+    require(not manager or preview, "ABI v4 preview is separate from legacy and nightly channels")
+    if preview and product:
+        require("-" in version.split("+", 1)[0], "ABI v4 preview products need a SemVer prerelease")
+    prerelease = preview or nightly or (product and "-" in version.split("+", 1)[0])
+    return prerelease, preview
 
 
 def validate(args):
@@ -111,8 +135,8 @@ def validate(args):
         require(fork and fork["adapter"]["branch"] == "nightly"
                 and tag == f"nightly-{fork['release_sequence']}-{commit[:12]}",
                 "nightly tag must identify the exact generated revision")
-    prerelease = nightly or (product and "-" in version.split("+", 1)[0])
-    return f"{owner}/{name}", tag, commit, uploads, prerelease
+    prerelease, preview = release_channel(nightly, product, version, args.abi4_manager)
+    return f"{owner}/{name}", tag, commit, uploads, prerelease, preview
 
 
 def tag_commit(base, tag):
@@ -124,22 +148,32 @@ def tag_commit(base, tag):
     return obj["sha"]
 
 
-def publish(plan):
-    repo, tag, commit, uploads, prerelease = plan
-    manager = manager_tag()
+def publish(plan, abi4_manager=None):
+    repo, tag, commit, uploads, prerelease, preview = plan
+    if preview:
+        require(prerelease and abi4_manager, "ABI v4 preview requires an explicit published Manager tag")
+    manager = preview_manager(abi4_manager) if preview else manager_tag()
     base = f"repos/{repo}"
     require(tag_commit(base, tag) == commit, "release tag changed or does not identify the built commit")
     require_public_repo(repo)
     notes = (f"Producer: [`{commit}`](https://github.com/{repo}/tree/{commit}). "
              f"Manager: [{manager}](https://github.com/{MANAGER}/releases/tag/{quote(manager, safe='')}).")
+    if preview:
+        notes = f"{PREVIEW}\nABI v4 preview only. Incompatible with ABI v3.\n\n{notes}"
     pages = json.loads(gh("api", "--paginate", "--slurp", f"{base}/releases?per_page=100"))
     existing = [row for page in pages for row in page if row["tag_name"] == tag]
     require(len(existing) <= 1 and all(r["draft"] and r["target_commitish"] == commit for r in existing),
             "refusing to alter an existing public release or a different draft")
+    if preview and existing:
+        require(existing[0]["prerelease"] and PREVIEW in (existing[0]["body"] or ""),
+                "refusing to reuse a draft from another channel")
     release = existing[0] if existing else github(f"{base}/releases", body={
         "tag_name": tag, "target_commitish": commit, "name": tag,
         "body": notes, "draft": True, "prerelease": prerelease,
     })
+    if preview:
+        require(release["draft"] and release["prerelease"] and PREVIEW in release["body"],
+                "GitHub did not confirm preview draft")
     endpoint = f"{base}/releases/{release['id']}"
     expected = {name: (record["size"], f"sha256:{record['sha256']}") for name, (_, record) in uploads.items()}
 
@@ -156,6 +190,8 @@ def publish(plan):
     marked = github(endpoint, body={"draft": False, "body": notes, "prerelease": prerelease}, method="PATCH")
     require(marked["draft"] is False and marked["published_at"], "GitHub did not confirm publication")
     published = public_release(repo, tag, commit)
+    if preview:
+        require(published["prerelease"] and PREVIEW in published["body"], "preview channel mismatch")
     actual = {asset["name"]: (asset["size"], asset["digest"]) for asset in published["assets"]}
     require(actual == expected, "public release assets differ from the verified set")
 
@@ -170,12 +206,13 @@ def main():
     parser.add_argument("--targets", required=True, help="JSON array of exact standalone targets")
     parser.add_argument("--attribution", help="Git-tracked fork attribution JSON, relative to --source")
     parser.add_argument("--artifact", dest="artifacts", required=True, action="append", type=Path)
+    parser.add_argument("--abi4-manager", help="reviewed public ABI v4 Manager tag, required for preview publication")
     parser.add_argument("--publish", action="store_true", help="publish CI output; otherwise validate local evidence only")
     args = parser.parse_args()
     try:
         plan = validate(args)
         if args.publish:
-            publish(plan)
+            publish(plan, args.abi4_manager)
         print(f"{plan[0]} {plan[1]} {'published' if args.publish else 'local evidence verified'}")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"publish_core: {exc}\n")
