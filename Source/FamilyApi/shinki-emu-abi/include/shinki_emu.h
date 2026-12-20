@@ -151,6 +151,42 @@
  */
 #define ShinkiEmuCORE_LAYOUT 6001129280376143873
 
+#define ShinkiEmuINPUT_VERSION 1
+
+#define ShinkiEmuINPUT_LEGACY 0
+
+#define ShinkiEmuINPUT_CONTACT 1
+
+#define ShinkiEmuINPUT_GESTURE 2
+
+#define ShinkiEmuINPUT_ACTION 3
+
+#define ShinkiEmuINPUT_BACK 4
+
+#define ShinkiEmuCONTACT_DOWN 1
+
+#define ShinkiEmuCONTACT_MOVE 2
+
+#define ShinkiEmuCONTACT_UP 3
+
+#define ShinkiEmuCONTACT_CANCEL 4
+
+#define ShinkiEmuSOURCE_UNKNOWN 0
+
+#define ShinkiEmuSOURCE_TOUCH 1
+
+#define ShinkiEmuSOURCE_PEN 2
+
+#define ShinkiEmuSOURCE_MOUSE 3
+
+#define ShinkiEmuGESTURE_TAP 1
+
+#define ShinkiEmuGESTURE_SWIPE_UP 2
+
+#define ShinkiEmuPREFER_TOUCH 1
+
+#define ShinkiEmuHANDLE_BACK 2
+
 #define ShinkiEmuGPU_SCENE_VERSION 1
 
 #define ShinkiEmuGPU_MAX_COMMANDS 65536
@@ -1189,6 +1225,39 @@ typedef struct ShinkiEmuAssetUpscaleV1 {
                                              const struct ShinkiEmuGpuAssetScaleRequestV3*,
                                              struct ShinkiEmuError*);
 } ShinkiEmuAssetUpscaleV1;
+
+/**
+ * For CONTACT, code is the phase. For GESTURE it is a GESTURE_* value.
+ * For ACTION it is the core-defined binding. BACK uses zero.
+ * Coordinates use displayed frame pixels. Time is monotonic host microseconds.
+ */
+typedef struct ShinkiEmuRoutedInput {
+  uint32_t kind;
+  uint32_t code;
+  uint32_t source;
+  uint32_t reserved;
+  uint64_t id;
+  uint64_t timestamp_us;
+  double x;
+  double y;
+  struct ShinkiEmuFrameIdentity displayed;
+} ShinkiEmuRoutedInput;
+
+/**
+ * Only BACK uses handled (0 = host fallback, 1 = consumed). Like CoreApi.input,
+ * dispatch runs on the owner thread, queues work and never advances the VM.
+ */
+typedef struct ShinkiEmuInputV1 {
+  struct ShinkiEmuHeader header;
+  uint32_t mode;
+  uint32_t flags;
+  uint32_t tap;
+  uint32_t swipe_up;
+  ShinkiEmuStatus (*dispatch)(ShinkiEmuSession,
+                              const struct ShinkiEmuRoutedInput*,
+                              uint32_t*,
+                              struct ShinkiEmuError*);
+} ShinkiEmuInputV1;
 
 /**
  * Optional Android `CoreApi.extension` table for a dynamically loaded core.
