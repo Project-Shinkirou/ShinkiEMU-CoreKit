@@ -1,3 +1,37 @@
+trailer = """
+#ifndef SHINKI_EMU_NEGOTIATION_V4
+#define SHINKI_EMU_NEGOTIATION_V4
+#include <string.h>
+static inline int shinki_valid_key(ShinkiEmuBytes key, uint32_t version) {
+  if (!version || !key.data || !key.len || key.len > 128) return 0;
+  for (size_t i = 0; i < key.len; ++i)
+    if (key.data[i] < 33 || key.data[i] > 126) return 0;
+  return 1;
+}
+static inline ShinkiEmuStatus shinki_cpu_behavior(ShinkiEmuBytes key, uint32_t version) {
+  static const char cpu[] = "shinki.emu.cpu_surface";
+  if (!shinki_valid_key(key, version)) return ShinkiEmuINVALID_ARGUMENT;
+  if (key.len != sizeof(cpu)-1 || memcmp(key.data, cpu, sizeof(cpu)-1))
+    return ShinkiEmuUNSUPPORTED;
+  return version == 1 ? ShinkiEmuOK : ShinkiEmuINCOMPATIBLE;
+}
+#ifdef __cplusplus
+template<ShinkiEmuStatus (*resolve)(ShinkiEmuBytes, uint32_t, const void **)>
+inline ShinkiEmuStatus shinki_extensions_v1(ShinkiEmuBytes key, uint32_t version, const void **out) {
+  if (!out || reinterpret_cast<uintptr_t>(out) % alignof(void *)) return ShinkiEmuINVALID_ARGUMENT;
+  *out = nullptr;
+  if (!shinki_valid_key(key, version)) return ShinkiEmuINVALID_ARGUMENT;
+  const void *table = nullptr;
+  const auto status = resolve(key, 1, &table);
+  if (status == ShinkiEmuUNSUPPORTED && !table) return status;
+  if (status || !table) return ShinkiEmuINVALID_ARGUMENT;
+  if (version != 1) return ShinkiEmuINCOMPATIBLE;
+  *out = table;
+  return ShinkiEmuOK;
+}
+#endif
+#endif
+"""
 language = "C"
 include_guard = "SHINKI_EMU_ABI_H"
 autogen_warning = "/* Generated from shinki-emu-abi Rust types by cbindgen 0.29.2. Do not edit. */"

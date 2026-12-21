@@ -307,7 +307,7 @@ int describe(ShinkiEmuDescriptor *d, E *) {
         lit(producer.family),
         lit(producer.plugin),
         lit(producer.version),
-        ShinkiEmuCAP_CPU_SURFACE,
+        shinki_cpu_behavior,
         &format,
         1,
         nullptr,
@@ -331,6 +331,24 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
       !r->session_epoch)
     return 2;
   *out = {};
+  if (r->service_count && (!r->services ||
+      reinterpret_cast<uintptr_t>(r->services) % alignof(ShinkiEmuServiceEntry) ||
+      r->service_count > PTRDIFF_MAX / sizeof(*r->services))) return ShinkiEmuINVALID_ARGUMENT;
+  const CaptionV1 *caption = nullptr;
+  bool known = false;
+  for (size_t i = 0; i < r->service_count; ++i) {
+    const auto &e = r->services[i];
+    if (!shinki_valid_key(e.name, e.version)) return ShinkiEmuINVALID_ARGUMENT;
+    if (str(e.name) != "shinki.emu.caption") continue;
+    known = true;
+    if (e.version != 1) continue;
+    if (caption || !e.table || e.size < sizeof(CaptionV1) ||
+        reinterpret_cast<uintptr_t>(e.table) % alignof(CaptionV1))
+      return ShinkiEmuINVALID_ARGUMENT;
+    caption = static_cast<const CaptionV1 *>(e.table);
+    if (!caption->publish && !caption->preview) return ShinkiEmuINVALID_ARGUMENT;
+  }
+  if (known && !caption) return ShinkiEmuINCOMPATIBLE;
   auto owner = make_unique<Session>();
   auto s = owner.get();
   Session *empty = nullptr;
@@ -342,13 +360,7 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
     if (!producer.resolve(str(r->game_path), &s->game, true) ||
         retro_api_version() != 1)
       throw 1;
-    for (size_t i = 0; i < r->service_count; i++) {
-      auto &e = r->services[i];
-      if (e.version != 1 || !e.table)
-        continue;
-      if (str(e.name) == "shinki.emu.caption" && e.size >= sizeof(CaptionV1))
-        s->captions = *(const CaptionV1 *)e.table;
-    }
+    if (caption) s->captions = *caption;
     for (auto opt = producer.defaults; opt && opt->key; ++opt)
       s->options.emplace(opt->key, opt->value);
     retro_set_environment(environment);
@@ -655,7 +667,7 @@ const ShinkiEmuCoreApi api = {
     },
     [](S h) { ((Session *)h)->stop = true; },
     closeGame,
-    ext};
+    shinki_extensions_v1<ext>};
 } // namespace
 EXPORT int shinki_emu_query(uint32_t v, const ShinkiEmuCoreApi **out) {
   if (!out)

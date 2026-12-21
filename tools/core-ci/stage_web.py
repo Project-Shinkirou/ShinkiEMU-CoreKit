@@ -21,7 +21,7 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
     descriptor = source / portable(plan["descriptor"])
     spec = decode_json(tracked_bytes(source, descriptor, commit))
     require(spec["target"] == target and spec["plugin_id"] == plugin and
-            spec["abi_layout"] == "53484b4900040001", "wrong Web identity")
+            spec["abi_layout"] == "53484b4900040002", "wrong Web identity")
     version, identity, _ = canonical_version(source, repo, commit, plugin, version, attribution)
     runtime = tracked_runtime(source, commit, target)
     require(runtime and {"family_id": spec["family_id"], "plugin_id": plugin}

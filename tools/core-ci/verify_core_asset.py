@@ -89,7 +89,7 @@ def verify_standalone(root, plugin_id, target):
             require(package.getinfo("web.json").file_size <= MAX_MANIFEST, "oversized Web descriptor")
             spec = decode_json(package.read("web.json"))
             require((spec["plugin_id"], spec["version"], spec["target"], spec["abi_layout"]) ==
-                    (plugin_id, receipt["version"], target, "53484b4900040001"), "Web descriptor mismatch")
+                    (plugin_id, receipt["version"], target, "53484b4900040002"), "Web descriptor mismatch")
             with package.open(manifest["library"]) as wasm:
                 require(wasm.read(8) == bytes.fromhex("0061736d01000000"), "invalid WebAssembly")
         for member in members:

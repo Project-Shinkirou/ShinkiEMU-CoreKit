@@ -67,35 +67,6 @@
 
 #define ShinkiEmuMAX_CONFIG_FILE_FILTER_LABEL_BYTES 64
 
-#define ShinkiEmuCAP_CPU_SURFACE 1
-
-#define ShinkiEmuCAP_TEXT_HOOK 4
-
-#define ShinkiEmuCAP_LIVE_CONFIGURATION 8
-
-#define ShinkiEmuCAP_RENDER_EXTENT 16
-
-/**
- * Text replacement uses the nonblocking v1 host service. Requires CAP_TEXT_HOOK.
- * CAP_TEXT_HOOK without this bit explicitly selects synchronous replacement.
- */
-#define ShinkiEmuCAP_ASYNC_TEXT 32
-
-/**
- * Renderer presents to a host-provided surface without mandatory CPU readback.
- */
-#define ShinkiEmuCAP_DIRECT_SURFACE 2048
-
-#define ShinkiEmuCAP_NATIVE_SCRIPT_IDENTITY 64
-
-#define ShinkiEmuCAP_CONFIGURED_FONT_PRIORITY 128
-
-#define ShinkiEmuCAP_NATIVE_EMBEDDED_TEXT 256
-
-#define ShinkiEmuCAP_NATIVE_NAME_RESOURCES 512
-
-#define ShinkiEmuCAP_AUTHORED_GALLERY_CLIP 1024
-
 #define ShinkiEmuMAX_DISPLAY_NAME_BYTES 64
 
 #define ShinkiEmuMAX_RENDER_EXTENT 16384
@@ -149,7 +120,7 @@
 /**
  * Distinguishes this contract from earlier experimental tables using version 4.
  */
-#define ShinkiEmuCORE_LAYOUT 6001129280376143873
+#define ShinkiEmuCORE_LAYOUT 6001129280376143874
 
 #define ShinkiEmuINPUT_VERSION 1
 
@@ -507,7 +478,7 @@ typedef struct ShinkiEmuDescriptor {
   struct ShinkiEmuBytes family_id;
   struct ShinkiEmuBytes plugin_id;
   struct ShinkiEmuBytes version;
-  uint64_t capabilities;
+  ShinkiEmuStatus (*behavior)(struct ShinkiEmuBytes, uint32_t);
   const struct ShinkiEmuBytes *formats;
   size_t format_count;
   const struct ShinkiEmuConfigField *configuration;
@@ -1438,4 +1409,42 @@ typedef struct ShinkiEmuDynamicRenderExtentV1 {
  */
 #define ShinkiEmuPENDING 10
 
+/**
+ * This name is offered, but not at the requested version.
+ */
+#define ShinkiEmuINCOMPATIBLE 11
+
 #endif  /* SHINKI_EMU_ABI_H */
+
+#ifndef SHINKI_EMU_NEGOTIATION_V4
+#define SHINKI_EMU_NEGOTIATION_V4
+#include <string.h>
+static inline int shinki_valid_key(ShinkiEmuBytes key, uint32_t version) {
+  if (!version || !key.data || !key.len || key.len > 128) return 0;
+  for (size_t i = 0; i < key.len; ++i)
+    if (key.data[i] < 33 || key.data[i] > 126) return 0;
+  return 1;
+}
+static inline ShinkiEmuStatus shinki_cpu_behavior(ShinkiEmuBytes key, uint32_t version) {
+  static const char cpu[] = "shinki.emu.cpu_surface";
+  if (!shinki_valid_key(key, version)) return ShinkiEmuINVALID_ARGUMENT;
+  if (key.len != sizeof(cpu)-1 || memcmp(key.data, cpu, sizeof(cpu)-1))
+    return ShinkiEmuUNSUPPORTED;
+  return version == 1 ? ShinkiEmuOK : ShinkiEmuINCOMPATIBLE;
+}
+#ifdef __cplusplus
+template<ShinkiEmuStatus (*resolve)(ShinkiEmuBytes, uint32_t, const void **)>
+inline ShinkiEmuStatus shinki_extensions_v1(ShinkiEmuBytes key, uint32_t version, const void **out) {
+  if (!out || reinterpret_cast<uintptr_t>(out) % alignof(void *)) return ShinkiEmuINVALID_ARGUMENT;
+  *out = nullptr;
+  if (!shinki_valid_key(key, version)) return ShinkiEmuINVALID_ARGUMENT;
+  const void *table = nullptr;
+  const auto status = resolve(key, 1, &table);
+  if (status == ShinkiEmuUNSUPPORTED && !table) return status;
+  if (status || !table) return ShinkiEmuINVALID_ARGUMENT;
+  if (version != 1) return ShinkiEmuINCOMPATIBLE;
+  *out = table;
+  return ShinkiEmuOK;
+}
+#endif
+#endif

@@ -2,7 +2,7 @@
 #include <cassert>
 #include <string_view>
 
-static_assert(ShinkiEmuCORE_LAYOUT == 0x53484b4900040001ULL);
+static_assert(ShinkiEmuCORE_LAYOUT == 0x53484b4900040002ULL);
 static ShinkiEmuCoreApi core{};
 static int opens, closes, releases, inputs, lookups;
 static bool truncated, withPause = true;
@@ -38,6 +38,11 @@ extern "C" int shinki_emu_query(uint32_t version, const ShinkiEmuCoreApi **out) 
 int main() {
   core.header = {sizeof(core), 4};
   core.layout = ShinkiEmuCORE_LAYOUT;
+  core.describe = [](ShinkiEmuDescriptor *d, ShinkiEmuError *) {
+    d->header = {sizeof(*d), 4};
+    d->behavior = shinki_cpu_behavior;
+    return 0;
+  };
   core.extension = [](ShinkiEmuBytes key, uint32_t v, const void **out) {
     ++lookups;
     assert(v == 1);
@@ -79,6 +84,9 @@ int main() {
   assert(start() == 0 && sessionHandle() == &core);
   assert(start() != 0 && opens == 1);
   assert(step(1.25) == pixel && width() == 1 && height() == 1);
+  const int atOpen = lookups;
+  sendKey(8, 0, 0, 0);
+  assert(lookups == atOpen);
   sendKey(1, 0, 0, 0);
   assert(setPaused(1) == 0 && setPaused(0) == 0);
   truncated = true;

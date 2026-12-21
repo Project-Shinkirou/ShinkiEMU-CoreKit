@@ -36,7 +36,7 @@ class TestBrowserReceipt(unittest.TestCase):
             (config / "core.toml").write_text(f'repo = "{repo}"\nplugin_id = "{plugin}"\n')
             (config / "web-target.json").write_bytes(json_bytes(dict(target=target, descriptor="web.json")))
             spec = dict(plugin_id=plugin, version="0.1.0-web.1", family_id="fixture",
-                        target=target, abi_layout="53484b4900040001")
+                        target=target, abi_layout="53484b4900040002")
             (source / "web.json").write_bytes(json_bytes(spec))
             (source / "adapter.js").write_bytes(b"adapter")
             git("add", ".")

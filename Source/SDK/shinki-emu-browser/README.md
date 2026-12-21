@@ -2,7 +2,7 @@
 
 Lucifen mounts its selected files at `/game` and calls `openSession(host, options)`.
 The Emscripten bridge queries the existing v4 core table (layout
-`53484b4900040001`) and requires v1 cooperative pump and CPU frame tables.
+`53484b4900040002`) and requires v1 cooperative pump and CPU frame tables.
 BGI can keep its wasm-bindgen session and renderer. The following responsibilities
 apply to both producers without requiring a shared compiler or a new ABI.
 

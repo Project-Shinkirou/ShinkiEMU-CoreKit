@@ -1,6 +1,7 @@
 #include <shinki_emu.h>
 #include <shinki_emu_caption.h>
 #include <string>
+#include <type_traits>
 #include <vector>
 using CaptionV1 = ShinkiEmuCaptionV1;
 #include <algorithm>
@@ -8,6 +9,7 @@ using CaptionV1 = ShinkiEmuCaptionV1;
 #include <emscripten.h>
 extern "C" int shinki_emu_query(uint32_t, const ShinkiEmuCoreApi **);
 static const ShinkiEmuCoreApi *api;
+static bool gamepad;
 static const ShinkiEmuCpuFrameV1 *videoOut;
 static const ShinkiEmuCooperativePumpV1 *pump;
 static ShinkiEmuOpenResult result;
@@ -174,24 +176,50 @@ EMSCRIPTEN_KEEPALIVE int start() {
   boolSettings.clear();
   if (shinki_emu_query(ShinkiEmuABI_VERSION, &api) || !api ||
       api->header.version != ShinkiEmuABI_VERSION || api->header.size < sizeof(*api) ||
-      api->layout != ShinkiEmuCORE_LAYOUT || !api->extension || !api->open ||
+      api->layout != ShinkiEmuCORE_LAYOUT || !api->describe || !api->extension || !api->open ||
       !api->input || !api->close)
     return problem = ShinkiEmuINVALID_ARGUMENT;
   const void *raw = nullptr;
   auto bytes = [](const char *t) {
     return ShinkiEmuBytes{(const uint8_t *)t, strlen(t)};
   };
-  if (api->extension(bytes("shinki.emu.cooperative_pump"), 1, &raw) || !raw)
-    return problem = ShinkiEmuUNSUPPORTED;
-  pump = static_cast<const ShinkiEmuCooperativePumpV1 *>(raw);
-  if (pump->header.version != 1 || pump->header.size < sizeof(*pump) || !pump->advance)
+  ShinkiEmuDescriptor desc{};
+  if (api->describe(&desc, &error) || desc.header.size < sizeof(desc) ||
+      desc.header.version != ShinkiEmuABI_VERSION || !desc.behavior)
     return problem = ShinkiEmuINVALID_ARGUMENT;
-  if (!api->extension(bytes("shinki.emu.session_pause"), 1, &raw))
-    pauseApi = static_cast<const ShinkiEmuSessionPauseV1 *>(raw);
-  if (!api->extension(bytes("shinki.emu.session_control"), 1, &raw)) {
-    actions = static_cast<const ShinkiEmuSessionControlV1 *>(raw);
-    if (!api->extension(bytes("shinki.emu.session_menu"), 1, &raw)) {
-      const auto *menu = static_cast<const ShinkiEmuSessionMenuApi *>(raw);
+  if (auto status = desc.behavior(bytes("shinki.emu.cpu_surface"), 1))
+    return problem = status;
+
+  auto lookup = [&](const char *name, auto &target) -> int {
+    using Table = std::remove_pointer_t<std::decay_t<decltype(target)>>;
+    target = nullptr;
+    raw = nullptr;
+    const auto status = api->extension(bytes(name), 1, &raw);
+    if (status == ShinkiEmuUNSUPPORTED && !raw) return 0;
+    if (status == ShinkiEmuINCOMPATIBLE && !raw) return status;
+    if (status || !raw || reinterpret_cast<uintptr_t>(raw) % alignof(Table))
+      return ShinkiEmuINVALID_ARGUMENT;
+    const auto *header = static_cast<const ShinkiEmuHeader *>(raw);
+    if (header->size < sizeof(Table) || header->version != 1)
+      return ShinkiEmuINVALID_ARGUMENT;
+    target = static_cast<Table *>(raw);
+    return 0;
+  };
+  const ShinkiEmuHeader *marker = nullptr;
+  gamepad = false;
+  if (auto rc = lookup("shinki.emu.gamepad", marker)) return problem = rc;
+  gamepad = marker != nullptr;
+  if (auto rc = lookup("shinki.emu.cooperative_pump", pump)) return problem = rc;
+  if (!pump) return problem = ShinkiEmuUNSUPPORTED;
+  if (!pump->advance) return problem = ShinkiEmuINVALID_ARGUMENT;
+  if (auto rc = lookup("shinki.emu.session_pause", pauseApi)) return problem = rc;
+  if (pauseApi && !pauseApi->set_paused) return problem = ShinkiEmuINVALID_ARGUMENT;
+  if (auto rc = lookup("shinki.emu.session_control", actions)) return problem = rc;
+  if (actions) {
+    if (!actions->control) return problem = ShinkiEmuINVALID_ARGUMENT;
+    const ShinkiEmuSessionMenuApi *menu = nullptr;
+    if (auto rc = lookup("shinki.emu.session_menu", menu)) return problem = rc;
+    if (menu) {
       if (!menu || menu->count > ShinkiEmuSESSION_MENU_MAX_ITEMS ||
           (menu->count && !menu->items)) return 2;
       for (size_t i = 0; i < menu->count; ++i) {
@@ -228,22 +256,22 @@ EMSCRIPTEN_KEEPALIVE int start() {
   req.window.scale_factor = 1.0;
   req.host.header = {sizeof(req.host), ShinkiEmuABI_VERSION};
   req.host.cancellation = {nullptr, cancelled};
-  if (!api->extension(bytes("shinki.emu.diagnostics"), 1, &raw)) {
-    const auto *sink = static_cast<const ShinkiEmuDiagnosticsSinkV1 *>(raw);
+  const ShinkiEmuDiagnosticsSinkV1 *sink = nullptr;
+  if (auto rc = lookup("shinki.emu.diagnostics", sink)) return problem = rc;
+  if (sink) {
     const ShinkiEmuDiagnostics log{{sizeof(log), ShinkiEmuABI_VERSION}, nullptr, emit, flush};
     if (!sink || !sink->initialize || sink->initialize(&log, &error)) return 4;
   }
   ShinkiEmuCallbackV1 host{{sizeof(host),1},nullptr,nullptr,0,receive};
   CaptionV1 view{nullptr,present<true>,present<false>};
-  ShinkiEmuServiceEntry entries[4]{entry,{bytes("shinki.emu.caption"),2,sizeof(view),&view}};
-  req.services = entries;
-  req.service_count = 2;
+  std::vector<ShinkiEmuServiceEntry> entries{entry,{bytes("shinki.emu.caption"),2,sizeof(view),&view}};
+
   text_bridge::slot={};
   if(text_bridge::enabled())
-    entries[req.service_count++]={bytes("shinki.emu.async_text"),1,
-        sizeof(text_bridge::service),&text_bridge::service};
-  if (!api->extension(bytes("shinki.emu.callback"),1,&raw)) {
-    callbacks = static_cast<const ShinkiEmuCallbackV1 *>(raw);
+    entries.push_back({bytes("shinki.emu.async_text"),1,
+        sizeof(text_bridge::service),&text_bridge::service});
+  if (auto rc = lookup("shinki.emu.callback", callbacks)) return problem = rc;
+  if (callbacks) {
     if (!callbacks || callbacks->header.version != 1 || callbacks->header.size < sizeof(*callbacks)
         || !callbacks->callback || callbacks->count > ShinkiEmuCALLBACK_MAX_METHODS ||
         (!callbacks->methods && callbacks->count)) return ShinkiEmuINVALID_ARGUMENT;
@@ -252,14 +280,16 @@ EMSCRIPTEN_KEEPALIVE int start() {
       if (method.version == 1 && method.name.data && method.name.len <= 128)
         bindCallback(i,method.name.data,method.name.len);
     }
-    entries[req.service_count++]={bytes("shinki.emu.callback"),1,sizeof(host),&host};
+    entries.push_back({bytes("shinki.emu.callback"),1,sizeof(host),&host});
   }
   raw = nullptr;
-  if (api->extension(bytes("shinki.emu.cpu_frame"), 1, &raw) || !raw)
+  if (auto rc = lookup("shinki.emu.cpu_frame", videoOut)) return problem = rc;
+  if (!videoOut)
     return problem = ShinkiEmuUNSUPPORTED;
-  videoOut = static_cast<const ShinkiEmuCpuFrameV1 *>(raw);
   if (videoOut->header.version != 1 || videoOut->header.size < sizeof(*videoOut) || !videoOut->frame)
     return problem = ShinkiEmuINVALID_ARGUMENT;
+  req.services = entries.data();
+  req.service_count = entries.size();
   ShinkiEmuOpenResult opened{};
   problem = api->open(&req, &opened, &error);
   if (problem) return problem;
@@ -299,11 +329,7 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *step(double ms) {
 EMSCRIPTEN_KEEPALIVE unsigned width() { return frame.info.raster.width; }
 EMSCRIPTEN_KEEPALIVE unsigned height() { return frame.info.raster.height; }
 EMSCRIPTEN_KEEPALIVE int hasGamepad() {
-  const void *raw = nullptr;
-  const char name[]="shinki.emu.gamepad";
-  if(!api || api->extension({(const uint8_t*)name,sizeof(name)-1},1,&raw) || !raw) return 0;
-  auto marker=static_cast<const ShinkiEmuHeader*>(raw);
-  return marker->size >= sizeof(*marker) && marker->version == 1;
+  return result.session && gamepad;
 }
 EMSCRIPTEN_KEEPALIVE void sendKey(int kind, double x, double y, int code) {
   if (!result.session) return;

@@ -8,6 +8,48 @@ The resident table provides discovery through `describe` and `extension`. Sessio
 
 A multi-engine module exposes `shinki.emu.multi_core` version 1. The directory binds unique implementation IDs and family IDs to immutable API tables. Select a known ID directly. The optional path selector must return a table from that directory. The package ID is a router alias. Do not register logical implementations individually in Manager.
 
+## Named negotiation (layout 53484b4900040002)
+
+A key is the direction, case-sensitive name (1–128 printable ASCII bytes,
+no spaces), and nonzero exact u32 version. A single version is a singleton
+range. For multiple versions offer each supported pair and try the preferred
+versions in descending order. Never infer support between two versions.
+Use OK for a match, UNSUPPORTED for an absent name, INCOMPATIBLE for a
+known name with no such version, and INVALID_ARGUMENT for invalid keys,
+duplicate offers, missing or malformed tables. Failed extension queries
+write null. A caller may retry a different supported version on INCOMPATIBLE.
+A missing optional endpoint remains disabled. Reject missing required
+endpoints, malformed offers and unmet dependencies before starting the VM.
+
+| Direction | Lookup | Ownership |
+|---|---|---|
+| Core behavior | Descriptor.behavior(name, version) | Pure declaration, no table |
+| Core extension | CoreApi.extension(name, version, out) | Immutable module table, valid until unload |
+| Host service | OpenRequest::service(name, version) or matching ServiceEntry | Borrowed during open, copy table before return |
+
+Core behavior v1 names use the prefix `shinki.emu.` and suffixes
+`cpu_surface`, `direct_surface`, `text_hook`, `async_text`,
+`live_configuration`, `render_extent`, `native_script_identity`,
+`configured_font_priority`, `native_embedded_text`, `native_name_resources`,
+`authored_gallery_clip`. Async text requires text hook. CPU output also
+requires a working cpu_frame table. A declared behavior cannot supply
+a missing callback. Resolve each logical implementation separately.
+HostServices is the fixed bootstrap for cancellation, window and text.
+The additional service span has no protocol count ceiling. Check count
+multiplication, alignment, readable size and every required handler before
+use. ServiceEntry supplies the size and version for unprefixed tables.
+For header-prefixed tables check the inner header too. Core extension
+headers use the requested version unless an existing contract explicitly
+specifies the ABI header. Cache typed dispatch at discovery/open only.
+Never retain the service array. Host contexts expire on failed open or
+after close returns and all callbacks have stopped.
+
+Audio_output offers a core marker and a separate host AudioOutputV1.
+Callback has independent core and host tables. Neither direction implies
+the reverse. Use the negotiated pair only when both endpoints are usable.
+Numeric patch receipt flags remain private to the patch format. Rebuild
+all components together. Never load layout 53484b4900040001 as layout 2.
+
 ## Extension tables
 
 Pass the exact UTF-8 name and independent version. Unsupported extensions return UNSUPPORTED and a null pointer. Pointers are valid for the resident module lifetime. The host rejects truncated or misaligned tables. The SDK can use `standard_extensions!` and `CoreApi::table` to construct and read the standard tables.

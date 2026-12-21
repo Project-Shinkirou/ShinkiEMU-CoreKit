@@ -212,29 +212,27 @@ fn render_support() -> RenderExtentSupport {
         reserved: 0,
     }
 }
-const RENDER_CAPS: u64 = CAP_CPU_SURFACE | CAP_RENDER_EXTENT;
+const RENDER_CAPS: BehaviorQuery = behaviors!(CAP_CPU_SURFACE => 1, CAP_RENDER_EXTENT => 1);
 #[test]
 fn render_extent_support_requires_capability_and_ordered_bounds() {
     let support = render_support();
-    support.validate(RENDER_CAPS).unwrap();
+    support.validate(true).unwrap();
     RenderExtentSupport {
         default: Extent::default(),
         flags: RENDER_PRESERVE_ASPECT,
         ..support
     }
-    .validate(RENDER_CAPS)
+    .validate(true)
     .unwrap();
-    RenderExtentSupport::default()
-        .validate(CAP_CPU_SURFACE)
-        .unwrap();
+    RenderExtentSupport::default().validate(false).unwrap();
     let inverted = RenderExtentSupport {
         min: extent(320, 180),
         max: extent(160, 90),
         default: Extent::default(),
         ..support
     };
-    assert_eq!(inverted.validate(RENDER_CAPS), Err(UNSUPPORTED));
-    assert_eq!(support.validate(CAP_CPU_SURFACE), Err(UNSUPPORTED));
+    assert_eq!(inverted.validate(true), Err(UNSUPPORTED));
+    assert_eq!(support.validate(false), Err(UNSUPPORTED));
     for invalid in [
         RenderExtentSupport {
             min: extent(0, 180),
@@ -261,31 +259,27 @@ fn render_extent_support_requires_capability_and_ordered_bounds() {
             ..support
         },
     ] {
-        assert_eq!(invalid.validate(RENDER_CAPS), Err(UNSUPPORTED));
+        assert_eq!(invalid.validate(true), Err(UNSUPPORTED));
     }
 }
 #[test]
 fn requested_render_extent_must_fit_declared_range() {
     let support = render_support();
-    support
-        .validate_request(RENDER_CAPS, Extent::default())
-        .unwrap();
-    support
-        .validate_request(RENDER_CAPS, extent(1920, 1080))
-        .unwrap();
+    support.validate_request(true, Extent::default()).unwrap();
+    support.validate_request(true, extent(1920, 1080)).unwrap();
     RenderExtentSupport::default()
-        .validate_request(CAP_CPU_SURFACE, Extent::default())
+        .validate_request(false, Extent::default())
         .unwrap();
     assert_eq!(
-        support.validate_request(RENDER_CAPS, extent(160, 1080)),
+        support.validate_request(true, extent(160, 1080)),
         Err(INVALID_ARGUMENT)
     );
     assert_eq!(
-        support.validate_request(RENDER_CAPS, extent(1920, 4000)),
+        support.validate_request(true, extent(1920, 4000)),
         Err(INVALID_ARGUMENT)
     );
     assert_eq!(
-        RenderExtentSupport::default().validate_request(CAP_CPU_SURFACE, extent(1280, 720)),
+        RenderExtentSupport::default().validate_request(false, extent(1280, 720)),
         Err(INVALID_ARGUMENT)
     );
 }
@@ -295,7 +289,7 @@ fn descriptor() -> Descriptor {
         family_id: Bytes::new(b"shinki.emu.sena"),
         plugin_id: Bytes::new(b"sena-rs"),
         version: Bytes::new(b"1.0.0"),
-        capabilities: RENDER_CAPS,
+        behavior: Some(RENDER_CAPS),
         formats: std::ptr::null(),
         format_count: 0,
         configuration: std::ptr::null(),
@@ -337,7 +331,7 @@ fn descriptor_validates_names_capabilities_and_render() {
         }
         assert_eq!(
             Descriptor {
-                capabilities: CAP_CPU_SURFACE,
+                behavior: Some(behaviors!(CAP_CPU_SURFACE => 1)),
                 ..descriptor()
             }
             .validate(),
@@ -345,7 +339,7 @@ fn descriptor_validates_names_capabilities_and_render() {
         );
         assert_eq!(
             Descriptor {
-                capabilities: CAP_RENDER_EXTENT,
+                behavior: Some(behaviors!(CAP_RENDER_EXTENT => 1)),
                 ..descriptor()
             }
             .validate(),
@@ -353,7 +347,7 @@ fn descriptor_validates_names_capabilities_and_render() {
         );
         let mut stale = descriptor();
         stale.header.version = 2;
-        assert_eq!(stale.validate(), Err(UNSUPPORTED));
+        assert_eq!(stale.validate(), Err(INVALID_ARGUMENT));
     }
 }
 #[test]
@@ -585,14 +579,27 @@ fn services_are_bounded_and_versioned() {
     r.service_count = 1;
     let query = |r: &OpenRequest| unsafe { r.service::<HostDirectoriesV1>(DIRECTORIES_SERVICE, 1) };
     assert_eq!(query(&r), Ok(Some(std::ptr::from_ref(&dirs))));
-    assert!(
-        unsafe { r.service::<HostDirectoriesV1>(DIRECTORIES_SERVICE, 2) }
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        unsafe { r.service::<HostDirectoriesV1>(DIRECTORIES_SERVICE, 2) },
+        Err(INCOMPATIBLE)
     );
     r.service_count = 2;
     assert_eq!(query(&r), Err(INVALID_ARGUMENT));
-    r.service_count = 65;
+    let names: Vec<_> = (0..99).map(|n| format!("example.service.{n}")).collect();
+    let mut many: Vec<_> = names
+        .iter()
+        .map(|key| ServiceEntry {
+            name: Bytes::new(key.as_bytes()),
+            ..row
+        })
+        .collect();
+    many.push(row);
+    r.services = many.as_ptr();
+    r.service_count = many.len();
+    assert_eq!(query(&r), Ok(Some(std::ptr::from_ref(&dirs))));
+    many.last_mut().unwrap().size = 1;
+    assert_eq!(query(&r), Err(INVALID_ARGUMENT));
+    r.service_count = usize::MAX;
     assert_eq!(query(&r), Err(INVALID_ARGUMENT));
     r.header.version = 3;
     assert!(!r.header.accepts::<OpenRequest>());
@@ -610,4 +617,81 @@ fn services_are_bounded_and_versioned() {
         .validate(),
         Err(UNSUPPORTED)
     );
+}
+
+#[test]
+fn behavior_status_and_direction() {
+    let d = descriptor();
+    unsafe {
+        assert_eq!(d.supports(CAP_CPU_SURFACE, 1), Ok(true));
+        assert_eq!(d.supports(CAP_CPU_SURFACE, 2), Err(INCOMPATIBLE));
+        assert_eq!(d.supports(b"example.unknown", 1), Ok(false));
+        assert_eq!(d.supports(b"", 1), Err(INVALID_ARGUMENT));
+        assert_eq!(d.supports(CAP_CPU_SURFACE, 0), Err(INVALID_ARGUMENT));
+        let duplicate = Descriptor {
+            behavior: Some(behaviors!(CAP_CPU_SURFACE => 1, CAP_CPU_SURFACE => 1)),
+            ..d
+        };
+        assert_eq!(duplicate.validate(), Err(INVALID_ARGUMENT));
+        let conflict = Descriptor {
+            behavior: Some(behaviors!(CAP_CPU_SURFACE => 1, CAP_ASYNC_TEXT => 1)),
+            ..d
+        };
+        assert_eq!(conflict.validate(), Err(UNSUPPORTED));
+        let mut api: CoreApi = std::mem::zeroed();
+        api.header = Header::of::<CoreApi>();
+        unsafe extern "C" fn marker(
+            key: Bytes,
+            _: u32,
+            out: *mut *const std::ffi::c_void,
+        ) -> Status {
+            if unsafe { key.as_slice(128) }.unwrap() == b"unknown" {
+                return UNSUPPORTED;
+            }
+            unsafe { out.write(std::ptr::from_ref(&AUDIO_OUTPUT_MARKER).cast()) };
+            OK
+        }
+        unsafe extern "C" fn resolve(
+            key: Bytes,
+            v: u32,
+            out: *mut *const std::ffi::c_void,
+        ) -> Status {
+            unsafe { extensions_v1(marker, key, v, out) }
+        }
+        api.extension = Some(resolve);
+        assert!(matches!(
+            api.table::<CpuFrameV1>(CPU_FRAME_EXTENSION, CpuFrameV1::HEADER),
+            Err(INVALID_ARGUMENT)
+        ));
+        assert!(
+            api.table::<Header>(b"unknown", AUDIO_OUTPUT_MARKER)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            api.table::<Header>(
+                AUDIO_OUTPUT_EXTENSION,
+                Header {
+                    version: 2,
+                    ..AUDIO_OUTPUT_MARKER
+                }
+            ),
+            Err(INCOMPATIBLE)
+        ));
+        let mut request: OpenRequest = std::mem::zeroed();
+        request.header = Header::of::<OpenRequest>();
+        assert!(
+            api.table::<Header>(AUDIO_OUTPUT_EXTENSION, AUDIO_OUTPUT_MARKER)
+                .unwrap()
+                .is_some()
+        );
+        assert!(AudioOutputV1::from_request(&request).unwrap().is_none());
+        let svc = ServiceEntry::new(AUDIO_OUTPUT_EXTENSION, 1, &AUDIO_OUTPUT_MARKER);
+        request.services = &svc;
+        request.service_count = 1;
+        assert!(matches!(
+            AudioOutputV1::from_request(&request),
+            Err(INVALID_ARGUMENT)
+        ));
+    }
 }

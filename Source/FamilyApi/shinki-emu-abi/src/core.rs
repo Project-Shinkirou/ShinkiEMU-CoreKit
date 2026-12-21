@@ -4,20 +4,17 @@ use crate::{
 };
 use std::ffi::c_void;
 
-pub const CAP_CPU_SURFACE: u64 = 1;
-pub const CAP_TEXT_HOOK: u64 = 4;
-pub const CAP_LIVE_CONFIGURATION: u64 = 8;
-pub const CAP_RENDER_EXTENT: u64 = 16;
-/// Text replacement uses the nonblocking v1 host service. Requires CAP_TEXT_HOOK.
-/// CAP_TEXT_HOOK without this bit explicitly selects synchronous replacement.
-pub const CAP_ASYNC_TEXT: u64 = 32;
-/// Renderer presents to a host-provided surface without mandatory CPU readback.
-pub const CAP_DIRECT_SURFACE: u64 = 2048;
-pub const CAP_NATIVE_SCRIPT_IDENTITY: u64 = 64;
-pub const CAP_CONFIGURED_FONT_PRIORITY: u64 = 128;
-pub const CAP_NATIVE_EMBEDDED_TEXT: u64 = 256;
-pub const CAP_NATIVE_NAME_RESOURCES: u64 = 512;
-pub const CAP_AUTHORED_GALLERY_CLIP: u64 = 1024;
+pub const CAP_CPU_SURFACE: &[u8] = b"shinki.emu.cpu_surface";
+pub const CAP_TEXT_HOOK: &[u8] = b"shinki.emu.text_hook";
+pub const CAP_LIVE_CONFIGURATION: &[u8] = b"shinki.emu.live_configuration";
+pub const CAP_RENDER_EXTENT: &[u8] = b"shinki.emu.render_extent";
+pub const CAP_ASYNC_TEXT: &[u8] = b"shinki.emu.async_text";
+pub const CAP_DIRECT_SURFACE: &[u8] = b"shinki.emu.direct_surface";
+pub const CAP_NATIVE_SCRIPT_IDENTITY: &[u8] = b"shinki.emu.native_script_identity";
+pub const CAP_CONFIGURED_FONT_PRIORITY: &[u8] = b"shinki.emu.configured_font_priority";
+pub const CAP_NATIVE_EMBEDDED_TEXT: &[u8] = b"shinki.emu.native_embedded_text";
+pub const CAP_NATIVE_NAME_RESOURCES: &[u8] = b"shinki.emu.native_name_resources";
+pub const CAP_AUTHORED_GALLERY_CLIP: &[u8] = b"shinki.emu.authored_gallery_clip";
 pub const MAX_DISPLAY_NAME_BYTES: usize = 64;
 pub const MAX_RENDER_EXTENT: u32 = 16384;
 pub const RENDER_PRESERVE_ASPECT: u32 = 1;
@@ -35,8 +32,8 @@ pub struct RenderExtentSupport {
     pub reserved: u32,
 }
 impl RenderExtentSupport {
-    pub fn validate(&self, capabilities: u64) -> Result<(), Status> {
-        if capabilities & CAP_RENDER_EXTENT == 0 {
+    pub fn validate(&self, supports_render: bool) -> Result<(), Status> {
+        if !supports_render {
             return if *self == Self::default() {
                 Ok(())
             } else {
@@ -63,11 +60,11 @@ impl RenderExtentSupport {
     }
     /// Checks an `OpenRequest.render_extent` against a validated declaration.
     /// 0x0 always selects the core default.
-    pub fn validate_request(&self, capabilities: u64, requested: Extent) -> Result<(), Status> {
+    pub fn validate_request(&self, supports_render: bool, requested: Extent) -> Result<(), Status> {
         if requested == Extent::default() {
             return Ok(());
         }
-        if capabilities & CAP_RENDER_EXTENT == 0
+        if !supports_render
             || !(self.min.width..=self.max.width).contains(&requested.width)
             || !(self.min.height..=self.max.height).contains(&requested.height)
         {
@@ -86,7 +83,7 @@ pub struct Descriptor {
     pub family_id: Bytes,
     pub plugin_id: Bytes,
     pub version: Bytes,
-    pub capabilities: u64,
+    pub behavior: Option<unsafe extern "C" fn(Bytes, u32) -> Status>,
     pub formats: *const Bytes,
     pub format_count: usize,
     pub configuration: *const ConfigField,
@@ -101,12 +98,13 @@ impl Descriptor {
     /// # Safety
     /// Name spans must be readable and immutable during the call.
     pub unsafe fn validate(&self) -> Result<(), Status> {
-        if !self.header.accepts::<Self>()
-            || self.capabilities & (CAP_CPU_SURFACE | CAP_DIRECT_SURFACE) == 0
-        {
-            return Err(UNSUPPORTED);
+        if !self.header.accepts::<Self>() || self.behavior.is_none() {
+            return Err(INVALID_ARGUMENT);
         }
-        if self.capabilities & CAP_ASYNC_TEXT != 0 && self.capabilities & CAP_TEXT_HOOK == 0 {
+        let has = |name| unsafe { self.supports(name, 1) };
+        if !(has(CAP_CPU_SURFACE)? || has(CAP_DIRECT_SURFACE)?)
+            || (has(CAP_ASYNC_TEXT)? && !has(CAP_TEXT_HOOK)?)
+        {
             return Err(UNSUPPORTED);
         }
         for name in [self.display_name, self.family_name] {
@@ -115,7 +113,7 @@ impl Descriptor {
                 return Err(INVALID_ARGUMENT);
             }
         }
-        self.render.validate(self.capabilities)
+        self.render.validate(has(CAP_RENDER_EXTENT)?)
     }
 }
 /// Probe strings borrow module storage until the next ordinary module call.
@@ -195,10 +193,17 @@ impl OpenRequest {
         if !self.header.accepts::<Self>() {
             return Err(INVALID_ARGUMENT);
         }
-        let entries = unsafe { crate::borrowed_array(self.services, self.service_count, 64) }?;
+        let entries =
+            unsafe { crate::borrowed_array(self.services, self.service_count, usize::MAX) }?;
+        unsafe { crate::query_name(Bytes::new(name), version)? };
         let mut found = None;
+        let mut known = false;
         for e in entries {
-            if e.version == version && unsafe { e.name.as_slice(128) }? == name {
+            if unsafe { crate::query_name(e.name, e.version)? } != name {
+                continue;
+            }
+            known = true;
+            if e.version == version {
                 let ptr = e.table.cast::<T>();
                 if found.is_some()
                     || ptr.is_null()
@@ -209,6 +214,9 @@ impl OpenRequest {
                 }
                 found = Some(ptr);
             }
+        }
+        if known && found.is_none() {
+            return Err(crate::INCOMPATIBLE);
         }
         Ok(found)
     }
@@ -343,7 +351,7 @@ impl SessionState {
 }
 
 /// Distinguishes this contract from earlier experimental tables using version 4.
-pub const CORE_LAYOUT: u64 = 0x53484b4900040001;
+pub const CORE_LAYOUT: u64 = 0x53484b4900040002;
 
 pub const DIAGNOSTICS_EXTENSION: &[u8] = b"shinki.emu.diagnostics";
 
@@ -565,9 +573,16 @@ impl CoreApi {
         name: &[u8],
         expected: Header,
     ) -> Result<Option<T>, Status> {
-        let lookup = self.extension.ok_or(UNSUPPORTED)?;
+        unsafe { crate::query_name(Bytes::new(name), expected.version)? };
+        if (expected.size as usize) < size_of::<T>() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let lookup = self.extension.ok_or(INVALID_ARGUMENT)?;
         let mut raw = std::ptr::null();
         let status = unsafe { lookup(Bytes::new(name), expected.version, &mut raw) };
+        if status == crate::INCOMPATIBLE && raw.is_null() {
+            return Err(crate::INCOMPATIBLE);
+        }
         if status == UNSUPPORTED && raw.is_null() {
             return Ok(None);
         }
