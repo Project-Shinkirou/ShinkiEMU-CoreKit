@@ -20,3 +20,9 @@ Use libretro-samples revision 7c2ad112d7a5176de2191e473369668da8946b16, tests/te
 ## Limits
 
 The bridge supports CPU frames, legacy variables and option defaults, VFS v1/v2, single-port keyboard/mouse and keyboard-backed digital pad input. The v2 option parser is compiled with a v2-capable header. Runtime option editing, hardware contexts, physical analog axes and external MIDI remain unverified or unavailable. The browser uses Emscripten FS and host read/write callbacks. It currently materializes images in memory. Producers must bound large files and own their save layout. Use a dedicated directory for testing.
+
+## Captions
+
+The adapter selects the highest supported shinki.emu.caption service with a publish callback. Version 2 sends a JSON view with one line per dialogue block. A multiline utterance remains one translation unit. A new draft advances the sequence, and its stable commit reuses that sequence after ten ticks. An empty view clears the overlay. Loading a state or resetting the emulator also advances the context and reinstalls the producer hook. No game memory is modified by the caption service. Version 1 receives plain UTF-8 instead.
+
+Build caption_snapshot_test.cpp as a standalone C++17 executable to check JSON escaping, size limits and clears.

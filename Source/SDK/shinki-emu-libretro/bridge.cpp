@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "caption_snapshot.hpp"
 #include "vfs.hpp"
 #include <algorithm>
 #include <array>
@@ -51,6 +52,8 @@ struct Session {
   bool located = false;
   retro_disk_control_callback disk{};
   CaptionV1 captions{};
+  bool useView = false;
+  uint64_t captionEpoch = 1;
   string line, last, displayed;
   int stable = 0;
   vector<int16_t> samples;
@@ -258,11 +261,14 @@ void onText(const char *t) {
     s->stable = 0;
   }
 }
-void publish(Session *s) {
-  if (s->captions.publish)
-    s->captions.publish(s->captions.context, s->epoch, 1, s->seq,
-                        spanOf(s->last), {});
+void sendCaption(Session *s, bool stable, const string &text) {
+  auto callback = stable ? s->captions.publish : s->captions.preview;
+  if (!callback) return;
+  const auto json = s->useView ? retro_caption::snapshot(s->seq, text) : string{};
+  callback(s->captions.context, s->epoch, s->captionEpoch, s->seq,
+           spanOf(s->useView ? json : text), {});
 }
+void publish(Session *s) { sendCaption(s, true, s->last); }
 void tick(Session *s) {
   retro_run();
   s->wheel = 0;
@@ -271,14 +277,12 @@ void tick(Session *s) {
     producer.flush();
   if (!s->line.empty() && s->line != s->displayed) {
     s->displayed = s->line;
-    if (s->captions.preview)
-      s->captions.preview(s->captions.context, s->epoch, 1, s->seq + 1,
-                          spanOf(s->displayed), {});
+    ++s->seq;
+    sendCaption(s, false, s->displayed);
   }
   if (!s->line.empty() && ++s->stable >= 10) {
     s->last = std::move(s->line);
     s->line.clear();
-    ++s->seq;
     publish(s);
   }
 #ifndef __EMSCRIPTEN__
@@ -334,20 +338,22 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
   if (r->service_count && (!r->services ||
       reinterpret_cast<uintptr_t>(r->services) % alignof(ShinkiEmuServiceEntry) ||
       r->service_count > PTRDIFF_MAX / sizeof(*r->services))) return ShinkiEmuINVALID_ARGUMENT;
-  const CaptionV1 *caption = nullptr;
+  const CaptionV1 *plain = nullptr, *view = nullptr;
   bool known = false;
   for (size_t i = 0; i < r->service_count; ++i) {
     const auto &e = r->services[i];
     if (!shinki_valid_key(e.name, e.version)) return ShinkiEmuINVALID_ARGUMENT;
     if (str(e.name) != "shinki.emu.caption") continue;
     known = true;
-    if (e.version != 1) continue;
+    if (e.version != 1 && e.version != 2) continue;
+    auto &caption = e.version == 2 ? view : plain;
     if (caption || !e.table || e.size < sizeof(CaptionV1) ||
         reinterpret_cast<uintptr_t>(e.table) % alignof(CaptionV1))
       return ShinkiEmuINVALID_ARGUMENT;
     caption = static_cast<const CaptionV1 *>(e.table);
-    if (!caption->publish && !caption->preview) return ShinkiEmuINVALID_ARGUMENT;
+    if (!caption->publish) return ShinkiEmuINVALID_ARGUMENT;
   }
+  const auto *caption = view ? view : plain;
   if (known && !caption) return ShinkiEmuINCOMPATIBLE;
   auto owner = make_unique<Session>();
   auto s = owner.get();
@@ -361,6 +367,7 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
         retro_api_version() != 1)
       throw 1;
     if (caption) s->captions = *caption;
+    s->useView = view != nullptr;
     for (auto opt = producer.defaults; opt && opt->key; ++opt)
       s->options.emplace(opt->key, opt->value);
     retro_set_environment(environment);
@@ -588,8 +595,10 @@ int control(S h, uint32_t cmd, E *) {
   s->line.clear();
   s->last.clear();
   s->displayed.clear();
+  ++s->captionEpoch;
   ++s->seq;
   publish(s);
+  if (producer.hook) producer.hook(onText);
   s->samples.clear();
   return 0;
 }
