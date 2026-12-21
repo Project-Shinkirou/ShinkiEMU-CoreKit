@@ -9,7 +9,7 @@ from urllib.parse import quote
 import zipfile
 
 from core_runtime import SCHEMA_V2
-from stage_core import COMMIT, PLATFORMS, SIGNED_RELEASE_PLATFORMS, canonical_version, checked_source
+from stage_core import WEB_TARGETS, tracked_bytes, decode_json, COMMIT, PLATFORMS, SIGNED_RELEASE_PLATFORMS, canonical_version, checked_source
 from stage_core import exact, json_doc, plain, product_version, repo_parts, require
 from stage_core import SCHEMA, tracked_runtime
 from verify_core_asset import verify_standalone
@@ -73,9 +73,13 @@ def validate(args):
     attribution = source / args.attribution if args.attribution else None
     tag = args.tag
     matrix = json.loads(args.targets)
-    release_targets = PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys()
+    release_targets = WEB_TARGETS.keys() | PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys()
     require(type(matrix) is list and matrix and len(matrix) == len(set(matrix)) and set(matrix) <= release_targets,
             "expected a nonempty standalone target list without duplicates")
+    opt_in = source / ".shinki" / "web-target.json"
+    configured = {decode_json(tracked_bytes(source, opt_in, commit))["target"]} if opt_in.exists() else set()
+    require(configured <= WEB_TARGETS.keys() and set(matrix) & WEB_TARGETS.keys() == configured,
+            "Web target differs from producer plan")
     identity, targets, uploads = None, set(), {}
     for directory in args.artifacts:
         root = plain(directory.absolute())
@@ -99,7 +103,7 @@ def validate(args):
         uploads[filename] = (root / filename, receipt["archive"])
     require(targets == set(matrix), f"missing target(s): {', '.join(sorted(set(matrix) - targets))}")
     version, fork = identity
-    require(fork is None or targets <= PLATFORMS.keys(),
+    require(fork is None or targets <= PLATFORMS.keys() | WEB_TARGETS.keys(),
             "only first-party producers may publish signed-host inputs")
     product = fork is None
     expected_version, expected_fork, _ = canonical_version(
@@ -107,6 +111,8 @@ def validate(args):
     require((version, fork) == (expected_version, expected_fork),
             "release identity does not match the tracked producer evidence")
     nightly = args.plugin_id == "crysirror-nightly"
+    if configured and product:
+        require(tag == version, "Web and native artifacts must share one version tag")
     if nightly:
         require(fork and fork["adapter"]["branch"] == "nightly"
                 and tag == f"nightly-{fork['release_sequence']}-{commit[:12]}",

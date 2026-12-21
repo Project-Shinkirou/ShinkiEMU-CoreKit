@@ -9,7 +9,7 @@ import sys
 import zipfile
 
 from core_runtime import SCHEMA_V2, validate_runtime
-from stage_core import ABI, COMMIT, DIGEST, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
+from stage_core import WEB_TARGETS, ABI, COMMIT, DIGEST, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
 from stage_core import PRODUCT_COMMIT, SCHEMA, decode_json, digest, exact, fields, json_doc, plain, portable
 from stage_core import fork_owner, fork_version, product_owner, product_version, repo_parts, require
 from stage_core import SIGNED, STANDALONE
@@ -21,7 +21,7 @@ def manifest_records(data, plugin_id, origin, version=None):
     require(manifest["schema"] in (SCHEMA, SCHEMA_V2) and manifest["abi"] == ABI and manifest["plugin_id"] == plugin_id and
             (version is None or manifest["version"] == version), "manifest does not match the build identity")
     if manifest["schema"] == SCHEMA_V2:
-        validate_runtime(manifest["runtime"], origin["target"], STANDALONE.keys() | SIGNED.keys())
+        validate_runtime(manifest["runtime"], origin["target"], STANDALONE.keys() | SIGNED.keys() | WEB_TARGETS.keys())
     else:
         require("runtime" not in manifest, "v1 manifest contains a runtime descriptor")
     library = portable(manifest["library"])
@@ -79,6 +79,17 @@ def verify_standalone(root, plugin_id, target):
         require(set(package.namelist()) == expected.keys() | {"core.json"}, "ZIP contains unlisted or missing files")
         require(package.getinfo("core.json").file_size == len(data) and package.read("core.json") == data,
                 "embedded and detached manifests differ")
+        if target in WEB_TARGETS:
+            manifest = decode_json(data)
+            require(manifest["schema"] == SCHEMA_V2 and manifest["library"] == "shinki_emu_core.wasm"
+                    and {"bindings.js", "adapter.js", "web.json"} <= expected.keys(),
+                    "incomplete browser package")
+            require(package.getinfo("web.json").file_size <= MAX_MANIFEST, "oversized Web descriptor")
+            spec = decode_json(package.read("web.json"))
+            require((spec["plugin_id"], spec["version"], spec["target"], spec["abi_layout"]) ==
+                    (plugin_id, receipt["version"], target, "53484b4900040001"), "Web descriptor mismatch")
+            with package.open(manifest["library"]) as wasm:
+                require(wasm.read(8) == bytes.fromhex("0061736d01000000"), "invalid WebAssembly")
         for member in members:
             require(not member.is_dir() and not stat.S_ISLNK(member.external_attr >> 16),
                     f"ZIP member is not a regular file: {member.filename}")

@@ -31,6 +31,7 @@ STANDALONE = {
 IOS = {"aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios"}
 OHOS = {"aarch64-unknown-linux-ohos", "x86_64-unknown-linux-ohos"}
 SIGNED = {**dict.fromkeys(IOS, ".dylib"), **dict.fromkeys(OHOS, ".so")}
+WEB_TARGETS = {"wasm32-unknown-unknown": "web-wasm32", "wasm32-unknown-emscripten": "web-wasm32"}
 PLATFORMS = {
     "x86_64-pc-windows-msvc": "windows-x86_64",
     "x86_64-unknown-linux-gnu": "linux-x86_64",
@@ -70,7 +71,7 @@ MAX_ENTRIES = 8192
 def write_release_zip(directory, output, manifest, manifest_bytes, origin, report, closure):
     """Write the catalog ZIP and receipt for an already checked payload."""
     target = origin["target"]
-    platform = (PLATFORMS | SIGNED_RELEASE_PLATFORMS)[target]
+    platform = (PLATFORMS | WEB_TARGETS | SIGNED_RELEASE_PLATFORMS)[target]
     plugin = manifest["plugin_id"]
     version = manifest["version"]
     slug = plugin.lower().replace(".", "-").replace("_", "-")
@@ -81,7 +82,16 @@ def write_release_zip(directory, output, manifest, manifest_bytes, origin, repor
             "package exceeds extraction bounds")
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=False) as zip_file:
         for member in names:
-            zip_file.write(directory / member, member)
+            if target in WEB_TARGETS:
+                # Bind reproducibility to package bytes irrespective of runner filesystem mtimes.
+                info = zipfile.ZipInfo(member)
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with zip_file.open(info, "w") as dest, (directory / member).open("rb") as src:
+                    shutil.copyfileobj(src, dest)
+            else:
+                zip_file.write(directory / member, member)
     size = archive.stat().st_size
     require(size <= MAX_ARCHIVE, "ZIP exceeds catalog package bounds")
     (output / "core.json").write_bytes(manifest_bytes)
@@ -209,7 +219,7 @@ def tracked_runtime(source, commit, target):
         if not target.endswith("-android"):
             context = "optional"
     return validate_runtime({**spec, "target": target, "android_context": context},
-                            target, STANDALONE.keys() | SIGNED.keys())
+                            target, STANDALONE.keys() | SIGNED.keys() | WEB_TARGETS.keys())
 
 
 def product_owner(repo, plugin_id):
