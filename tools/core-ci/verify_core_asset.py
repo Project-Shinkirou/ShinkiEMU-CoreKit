@@ -80,6 +80,8 @@ def verify_standalone(root, plugin_id, target):
         require(package.getinfo("core.json").file_size == len(data) and package.read("core.json") == data,
                 "embedded and detached manifests differ")
         if target in WEB_TARGETS:
+            require(all(info.compress_type == 0 for info in package.infolist()),
+                    "Web ZIP must use stored entries for bounded browser decoding")
             manifest = decode_json(data)
             require(manifest["schema"] == SCHEMA_V2 and manifest["library"] == "shinki_emu_core.wasm"
                     and {"bindings.js", "adapter.js", "web.json"} <= expected.keys(),

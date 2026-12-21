@@ -87,7 +87,8 @@ def write_release_zip(directory, output, manifest, manifest_bytes, origin, repor
                 info = zipfile.ZipInfo(member)
                 info.create_system = 3
                 info.external_attr = 0o100644 << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
+                # Manager bounds every Web member by the archive length.
+                info.compress_type = zipfile.ZIP_STORED
                 with zip_file.open(info, "w") as dest, (directory / member).open("rb") as src:
                     shutil.copyfileobj(src, dest)
             else:
