@@ -5,6 +5,13 @@
 static_assert(ShinkiEmuCORE_LAYOUT == 0x53484b4900040002ULL);
 static ShinkiEmuCoreApi core{};
 static int opens, closes, releases, inputs, lookups;
+static bool initialized;
+static ShinkiEmuDiagnosticsSinkV1 diagnostics{{sizeof(diagnostics), 1},
+    [](const ShinkiEmuDiagnostics *log, ShinkiEmuError *) {
+      assert(log && log->emit && log->flush);
+      initialized = true;
+      return 0;
+    }};
 static bool truncated, withPause = true;
 static uint8_t pixel[4]{};
 static ShinkiEmuCooperativePumpV1 clockTable{{sizeof(clockTable), 1},
@@ -39,6 +46,8 @@ int main() {
   core.header = {sizeof(core), 4};
   core.layout = ShinkiEmuCORE_LAYOUT;
   core.describe = [](ShinkiEmuDescriptor *d, ShinkiEmuError *) {
+    assert(initialized);
+    initialized = false;
     d->header = {sizeof(*d), 4};
     d->behavior = shinki_cpu_behavior;
     return 0;
@@ -49,6 +58,7 @@ int main() {
     std::string_view name(reinterpret_cast<const char *>(key.data), key.len);
     *out = nullptr;
     if (name == "shinki.emu.cooperative_pump") *out = &clockTable;
+    if (name == "shinki.emu.diagnostics") *out = &diagnostics;
     if (name == "shinki.emu.cpu_frame") *out = &cpu;
     if (withPause && name == "shinki.emu.session_pause") *out = &pauseTable;
     return *out ? 0 : 1;

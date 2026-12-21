@@ -183,13 +183,6 @@ EMSCRIPTEN_KEEPALIVE int start() {
   auto bytes = [](const char *t) {
     return ShinkiEmuBytes{(const uint8_t *)t, strlen(t)};
   };
-  ShinkiEmuDescriptor desc{};
-  if (api->describe(&desc, &error) || desc.header.size < sizeof(desc) ||
-      desc.header.version != ShinkiEmuABI_VERSION || !desc.behavior)
-    return problem = ShinkiEmuINVALID_ARGUMENT;
-  if (auto status = desc.behavior(bytes("shinki.emu.cpu_surface"), 1))
-    return problem = status;
-
   auto lookup = [&](const char *name, auto &target) -> int {
     using Table = std::remove_pointer_t<std::decay_t<decltype(target)>>;
     target = nullptr;
@@ -205,6 +198,19 @@ EMSCRIPTEN_KEEPALIVE int start() {
     target = static_cast<Table *>(raw);
     return 0;
   };
+  const ShinkiEmuDiagnosticsSinkV1 *sink = nullptr;
+  if (auto rc = lookup("shinki.emu.diagnostics", sink)) return problem = rc;
+  if (sink) {
+    const ShinkiEmuDiagnostics log{{sizeof(log), ShinkiEmuABI_VERSION}, nullptr, emit, flush};
+    if (!sink || !sink->initialize || sink->initialize(&log, &error)) return 4;
+  }
+  ShinkiEmuDescriptor desc{};
+  if (api->describe(&desc, &error) || desc.header.size < sizeof(desc) ||
+      desc.header.version != ShinkiEmuABI_VERSION || !desc.behavior)
+    return problem = ShinkiEmuINVALID_ARGUMENT;
+  if (auto status = desc.behavior(bytes("shinki.emu.cpu_surface"), 1))
+    return problem = status;
+
   const ShinkiEmuHeader *marker = nullptr;
   gamepad = false;
   if (auto rc = lookup("shinki.emu.gamepad", marker)) return problem = rc;
@@ -256,12 +262,6 @@ EMSCRIPTEN_KEEPALIVE int start() {
   req.window.scale_factor = 1.0;
   req.host.header = {sizeof(req.host), ShinkiEmuABI_VERSION};
   req.host.cancellation = {nullptr, cancelled};
-  const ShinkiEmuDiagnosticsSinkV1 *sink = nullptr;
-  if (auto rc = lookup("shinki.emu.diagnostics", sink)) return problem = rc;
-  if (sink) {
-    const ShinkiEmuDiagnostics log{{sizeof(log), ShinkiEmuABI_VERSION}, nullptr, emit, flush};
-    if (!sink || !sink->initialize || sink->initialize(&log, &error)) return 4;
-  }
   ShinkiEmuCallbackV1 host{{sizeof(host),1},nullptr,nullptr,0,receive};
   CaptionV1 view{nullptr,present<true>,present<false>};
   std::vector<ShinkiEmuServiceEntry> entries{entry,{bytes("shinki.emu.caption"),2,sizeof(view),&view}};
