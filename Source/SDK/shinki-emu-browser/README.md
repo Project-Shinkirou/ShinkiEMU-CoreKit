@@ -177,7 +177,13 @@ and durations are in microseconds. Close on skip, error and EOF. A late poll
 on a closed handle returns CANCELLED. These are local link symbols only.
 
 One MP4 at a time. The browser must decode its primary video and any primary
-audio. Audio must be 48 kHz mono or stereo. No seek, resampler, subtitles,
+audio. The two-argument installer accepts 48 kHz mono or stereo. For 32 and
+44.1 kHz mono or stereo, pass AudioResampler as the third argument. Bundle it
+from the same pinned package via the relative path in tests/browser.py.
+This uses internal buffer fields of 1.66.8 to limit output blocks to 1024
+frames. Recheck those fields and run the Worker fixture before upgrading.
+Conversion preserves the input timeline and drains the partial final block.
+Discontinuous converted tracks fail. No seek, subtitles,
 archive parser, GPU surface or UI is included. The adapter caps each host read
 at 64 KiB, demux range at 16 MiB and source cache at 2 MiB. The ready FIFO
 holds at most four packets. Codec and demuxer internal allocations are

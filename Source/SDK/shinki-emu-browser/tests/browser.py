@@ -20,7 +20,9 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([
             "node", "-e", """
               require('esbuild').buildSync({
-                entryPoints:[process.argv[1]], bundle:true, format:'esm',
+                stdin:{contents:'export {installMovie} from ' + JSON.stringify(process.argv[1]) +
+                  ';export {AudioResampler} from "./node_modules/mediabunny/dist/modules/src/resample.js"',
+                  resolveDir:process.cwd()}, bundle:true, format:'esm',
                 nodePaths:[process.cwd() + '/node_modules'], outfile:process.argv[2]
               })
             """, str(root / "movie.js"), str(out / "movie-bundle.mjs"),
@@ -33,6 +35,11 @@ with tempfile.TemporaryDirectory() as tmp:
                         str(out / "movie.mp4")], check=True)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out / "movie.mp4"),
                         "-an", "-c:v", "copy", str(out / "silent.mp4")], check=True)
+        for rate, channels in [(44100, 2), (32000, 1)]:
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out / "movie.mp4"),
+                            "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate={rate}:duration=1",
+                            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+                            "-threads", "1", "-ac", str(channels), str(out / f"{rate}.mp4")], check=True)
     subprocess.run([
         "em++", "-std=c++17", "-I../../FamilyApi/shinki-emu-abi/include",
         *(["movie.cpp", "tests/movie.cpp"] if movie else []),

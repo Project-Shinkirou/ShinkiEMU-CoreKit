@@ -28,18 +28,61 @@ function sourceFor(host, id, size, slot) {
   })
 }
 
-async function* packets(slot, input, videoLimit, audioLimit) {
+// Keep one resampler across AAC packets. The pinned Mediabunny implementation
+// interpolates across sample boundaries and timestamps its own partial tail.
+async function* stereo(track, Resampler, limit) {
+  const ready = []
+  let converter, rate, channels, end
+  try {
+    for await (const sample of new AudioSampleSink(track).samples()) {
+      if (sample.sampleRate === 48000 && !converter) {
+        yield sample
+        continue
+      }
+      try {
+        const n = sample.numberOfFrames
+        check(Resampler && [32000, 44100].includes(sample.sampleRate) &&
+          [1, 2].includes(sample.numberOfChannels) && n > 0 && n <= 8192 &&
+          Number.isFinite(sample.timestamp), 'Unsupported movie audio')
+        if (!converter) {
+          rate = sample.sampleRate
+          channels = sample.numberOfChannels
+          converter = new Resampler({
+            targetNumberOfChannels:2, targetSampleRate:48000,
+            onSample: async output => { ready.push(output) },
+          })
+          // Configure before the first add, which allocates the working buffer.
+          converter.bufferSizeInFrames = Math.min(1024, Math.floor(limit / 4))
+          check(converter.bufferSizeInFrames >= 128, 'Insufficient PCM budget')
+          converter.bufferSizeInSamples = converter.bufferSizeInFrames * 2
+        }
+        check(rate === sample.sampleRate && channels === sample.numberOfChannels &&
+          (end == null || Math.abs(sample.timestamp - end) * rate <= 1),
+          'Discontinuous movie audio')
+        end = sample.timestamp + n / rate
+        await converter.add(sample)
+      } finally { sample.close() }
+      while (ready.length) yield ready.shift()
+    }
+    await converter?.finalize()
+    while (ready.length) yield ready.shift()
+  } finally {
+    for (const sample of ready) sample.close()
+  }
+}
+
+async function* packets(slot, input, videoLimit, audioLimit, Resampler) {
   const video = await input.getPrimaryVideoTrack()
   const audio = await input.getPrimaryAudioTrack()
   check(video && await video.canDecode(), 'Unsupported MP4 video')
   const w = await video.getCodedWidth(), h = await video.getCodedHeight()
   check(w > 0 && h > 0 && w * h * 4 <= videoLimit, 'Oversized video')
   if (audio) {
-    check(await audio.canDecode() && await audio.getSampleRate() === 48000 &&
-      [1, 2].includes(await audio.getNumberOfChannels()), 'Expected decodable 48 kHz mono/stereo')
+    check(await audio.canDecode() && [32000, 44100, 48000].includes(await audio.getSampleRate()) &&
+      [1, 2].includes(await audio.getNumberOfChannels()), 'Unsupported movie audio')
   }
   const tracks = [new VideoSampleSink(video).samples()]
-  if (audio) tracks.push(new AudioSampleSink(audio).samples())
+  if (audio) tracks.push(stereo(audio, Resampler, audioLimit))
   const heads = []
   let canvas, previous = -1
   try {
@@ -97,7 +140,7 @@ async function* packets(slot, input, videoLimit, audioLimit) {
   }
 }
 
-export function installMovie(m, host) {
+export function installMovie(m, host, Resampler) {
   let active
   function close(id) {
     if (!active || active.id !== id) return
@@ -145,7 +188,7 @@ export function installMovie(m, host) {
         const slot = {id:++m.shinkiMovieGeneration, closed:false, queue:[], resident:0,
           budget:Math.max(videoLimit, audioLimit)}
         slot.input = new Input({formats:[MP4], source:sourceFor(host, id, size, slot)})
-        slot.iterator = packets(slot, slot.input, videoLimit, audioLimit)
+        slot.iterator = packets(slot, slot.input, videoLimit, audioLimit, Resampler)
         active = slot
         fill(slot)
         return slot.id
