@@ -137,6 +137,60 @@ Duration zero means unknown. The reader is synchronous and requires an
 immutable filesystem path. Stage a bounded source if needed. Keep large reads
 and decode work off the UI thread. Native VideoDecoderWorker stays available.
 
+### Optional MP4 decode in a Worker
+
+This path uses Manager's existing immutable file list and synchronous range
+reader. It needs no Manager change, page element, audio device, new v4 service
+or native decoder thread. It is separate from the MPEG-PS path above.
+
+1. Link `movie.cpp` into the Emscripten producer with the same v4 headers as
+   `session.cpp`. Include `movie.h` in C/C++ or enable the Rust SDK feature
+   `browser-movie` on wasm32-unknown-emscripten.
+2. Import `installMovie` from this directory's `movie.js` into the producer
+   adapter. Bundle that adapter as **one browser ESM file**, including
+   Mediabunny 1.66.8 (MPL-2.0). Keep its license and corresponding source
+   available with the producer. Do not ship a bare package import, load
+   scripts from a CDN, or append this code to every core.
+3. Call `installMovie(module.instance(), host)` in adapter.open before
+   `openSession`. Pass an exact relative name from host.paths, e.g.
+   `movies/clip.mp4`, without a /game prefix. Skip the in-memory mount for
+   movie-only files. Archive resolution and candidate selection stay in the
+   producer. The adapter never searches for replacement assets.
+4. On each playing tick, pull up to a small packet budget while the consumer
+   has room. Stop on PENDING and return to the event loop. Suspend pulls when
+   paused. The decoder may prefetch a bounded queue. Do not spin or use a
+   blocking cutscene loop.
+
+Rust: `BrowserMovieDecoder::open(path, limits, generation)` starts an
+asynchronous open. Supply the nonzero generation used by your PCM queue.
+`poll()` returns None, a one-packet DecodeCompletion::Packets, drained EOF,
+or an error. There is no separate Opened event. Drop the decoder to cancel.
+Feed audio to PcmQueue and the existing mixer. Use the producer's presentation
+clock to schedule video. Complete a movie after its queued output has played.
+
+C/C++: `shinki_movie_open` returns a nonzero instance-local handle. A zero
+handle rejects the open. Poll with null destination and zero capacity to
+probe. CAPACITY describes the pending packet. Retry with that many bytes
+without yielding. OK with kind 1 is BGRA8, kind 2 is little-endian signed
+16-bit interleaved stereo at 48000 Hz, and kind 0 is drained EOF. Timestamps
+and durations are in microseconds. Close on skip, error and EOF. A late poll
+on a closed handle returns CANCELLED. These are local link symbols only.
+
+One MP4 at a time. The browser must decode its primary video and any primary
+audio. Audio must be 48 kHz mono or stereo. No seek, resampler, subtitles,
+archive parser, GPU surface or UI is included. The adapter caps each host read
+at 64 KiB, demux range at 16 MiB and source cache at 2 MiB. The ready FIFO
+holds at most four packets. Codec and demuxer internal allocations are
+separate. Unsupported inputs fail instead of silently dropping audio.
+
+For the optional Chrome smoke test, set COREKIT_MOVIE_TOOLS to an isolated
+directory with Node dependencies installed using
+`npm install --ignore-scripts --no-audit --no-fund --save-exact mediabunny@1.66.8 esbuild@0.25.12`.
+Use the browser test below with FFmpeg (libx264 and AAC) on PATH. It generates
+one second of synthetic video with B-frames and tone plus a silent remux.
+It checks bounded reads, cancellation, reopen, undersized limits, short reads,
+packet copy retry, BGRA order, monotone PTS, sample counts and full drain.
+
 ## Local smoke tests
 
 From this directory in an x64 MSVC developer command prompt with Node 22.7+:

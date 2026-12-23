@@ -6,6 +6,10 @@ pub use roukaku_media::{
     VideoColorMetadata, VideoColorRange, VideoColorTransfer, VideoFramePacket,
 };
 mod audio_stream;
+#[cfg(all(target_os = "emscripten", feature = "browser-movie"))]
+mod browser;
+#[cfg(all(target_os = "emscripten", feature = "browser-movie"))]
+pub use browser::BrowserMovieDecoder;
 mod mpeg;
 mod native;
 pub use mpeg::MpegProgramStreamDecoder;

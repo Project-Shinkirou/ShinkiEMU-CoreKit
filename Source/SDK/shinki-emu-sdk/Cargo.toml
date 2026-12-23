@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "GPL-3.0-only"
 
 [features]
+browser-movie = ["video", "dep:shinki-emu-abi"]
 runtime = ["dep:shinki-emu-input", "dep:serde", "dep:shinki-emu-abi"]
 gpu-render = ["runtime", "dep:pollster", "dep:roukaku-byte-source", "dep:roukaku-platform", "dep:roukaku-platform-common", "dep:wgpu"]
 video = ["dep:roukaku-media", "dep:roukaku-platform", "dep:roukaku-byte-source", "dep:pollster", "dep:symphonia", "dep:plmpeg", "dep:ogg", "dep:oxideav-theora", "dep:tempfile"]

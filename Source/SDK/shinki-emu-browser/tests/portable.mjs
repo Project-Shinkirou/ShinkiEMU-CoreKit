@@ -133,5 +133,6 @@ try {
   check(instance()._replaceSave(1, 0) === 1)
   plain.free()
   await testCommits(instance(), openPortableSession)
+  if (location.search === '?movie') await (await import('./movie.mjs')).testMovie(instance())
   postMessage('PASS')
 } catch (error) { postMessage(String(error.stack || error)) }

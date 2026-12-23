@@ -2,6 +2,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -13,8 +14,28 @@ from playwright.sync_api import sync_playwright
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp)
+    movie = os.environ.get('COREKIT_MOVIE_TOOLS')
+    if movie:
+        tools = Path(movie).resolve()
+        subprocess.run([
+            "node", "-e", """
+              require('esbuild').buildSync({
+                entryPoints:[process.argv[1]], bundle:true, format:'esm',
+                nodePaths:[process.cwd() + '/node_modules'], outfile:process.argv[2]
+              })
+            """, str(root / "movie.js"), str(out / "movie-bundle.mjs"),
+        ], cwd=tools, check=True)
+        shutil.copy(root / "tests/movie.mjs", out)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=red:size=128x72:rate=24:duration=1", "-f", "lavfi", "-i",
+                        "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-threads", "1", "-c:v", "libx264", "-bf", "2", "-c:a", "aac",
+                        str(out / "movie.mp4")], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out / "movie.mp4"),
+                        "-an", "-c:v", "copy", str(out / "silent.mp4")], check=True)
     subprocess.run([
         "em++", "-std=c++17", "-I../../FamilyApi/shinki-emu-abi/include",
+        *(["movie.cpp", "tests/movie.cpp"] if movie else []),
         "session.cpp", "tests/portable.cpp", "--no-entry", "-sMODULARIZE",
         "-sEXPORT_NAME=createCore", "-sENVIRONMENT=worker",
         "-sEXPORTED_FUNCTIONS=_malloc,_free,_shinki_emu_query", "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,HEAPU8",
@@ -40,12 +61,12 @@ with tempfile.TemporaryDirectory() as tmp:
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             if len(sys.argv) > 2:
                 page.evaluate("location.hash='manager'")
-            result = page.evaluate("""() => new Promise((resolve, reject) => {
-              const w = new Worker('./portable.mjs' + location.hash, {type:'module'})
+            result = page.evaluate("""movie => new Promise((resolve, reject) => {
+              const w = new Worker('./portable.mjs' + (movie ? '?movie' : '') + location.hash, {type:'module'})
               w.onerror = e => reject(Error(e.message))
               w.onmessage = e => resolve(e.data)
               setTimeout(() => reject(Error('Worker timeout')), 15000)
-            })""")
+            })""", bool(movie))
             if len(sys.argv) > 1:
                 page.click("html")
                 page.evaluate("""async () => {

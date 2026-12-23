@@ -71,7 +71,10 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
       if (m._configureBool(p,bytes.length,Number(value))) throw Error('Invalid boolean setting')
     } finally { m._free(p) }
   }
-  if (m._start()) throw failure()
+  if (m._start()) {
+    m.shinkiMovie?.dispose()
+    throw failure()
+  }
   m.activeSession = true
   let paused = false, done = false, closed = false
   let scale = 1, left = 0, top = 0, lastSync = 0, ready = false
@@ -100,6 +103,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
       flush?.()
       if (m._statusCode()) throw failure()
     } finally {
+      m.shinkiMovie?.dispose()
       m.portable?.file(null, 'close')
       m.portable?.audio?.cancel()
       m.portable = undefined
