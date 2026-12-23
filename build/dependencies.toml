@@ -34,6 +34,26 @@ strip_prefix = "renpy-8.5.3-sdk"
 include = ["lib/py3-windows-x86_64", "lib/py3-linux-x86_64", "lib/py3-mac-universal", "lib/python3.12", "renpy/vc_version.py", "LICENSE.txt"]
 required = ["lib/py3-windows-x86_64/libpython3.12.dll", "lib/py3-windows-x86_64/librenpython.dll", "lib/py3-linux-x86_64/librenpython.so", "lib/py3-mac-universal/librenpython.dylib", "lib/python3.12", "renpy/vc_version.py", "LICENSE.txt"]
 
+[native.renpy-sdk-862]
+version = "8.6.2.26112614"
+url = "https://www.renpy.org/dl/8.6.2/renpy-8.6.2-sdk.zip"
+sha256 = "a740bb9c3268ebf9d78ea5f121c63ea6bcdfd7bd4ff6e5b139b8a8dbc56b6e97"
+file_name = "renpy-8.6.2-sdk.zip"
+format = "zip"
+strip_prefix = "renpy-8.6.2-sdk"
+include = ["lib/py3-windows-x86_64", "lib/py3-linux-x86_64", "lib/py3-mac-universal", "lib/python3.12", "renpy/vc_version.py", "LICENSE.txt"]
+required = ["lib/py3-windows-x86_64/libpython3.12.dll", "lib/py3-windows-x86_64/librenpython.dll", "lib/py3-linux-x86_64/librenpython.so", "lib/py3-mac-universal/librenpython.dylib", "lib/python3.12", "renpy/vc_version.py", "LICENSE.txt"]
+
+[native.renpy-sdl3-3418]
+version = "3.4.18"
+url = "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.18"
+sha256 = "c4b08b950bd29d83caae0ab8d884298d27046a9d30700fb42841c50992665c90"
+file_name = "SDL-release-3.4.18.tar.gz"
+format = "tar-gz"
+strip_prefix = "SDL-release-3.4.18"
+include = ["include/SDL3", "LICENSE.txt"]
+required = ["include/SDL3/SDL.h", "include/SDL3/SDL_version.h", "LICENSE.txt"]
+
 # CPython 3.12's build interpreter requires OpenSSL 3, not Homebrew's OpenSSL 4.
 [native.renpy-host-openssl]
 version = "3.3.2"

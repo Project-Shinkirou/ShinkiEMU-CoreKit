@@ -544,7 +544,7 @@ pub fn renpy(recipe: &Path, target: &str, static_build: bool) -> Result<Renpy> {
     let lock = pins()?;
     let sdk_file = recipe.join("sdk.json");
     println!("cargo:rerun-if-changed={}", sdk_file.display());
-    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(sdk_file)?)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&sdk_file)?)?;
     let get = |key: &str| {
         lock.native
             .get(key)
@@ -552,7 +552,19 @@ pub fn renpy(recipe: &Path, target: &str, static_build: bool) -> Result<Renpy> {
     };
     let python_pin = get(&renpy_host_pin("python"))?;
     let cython = get(&renpy_host_pin("cython"))?;
-    let sdk = pinned_tree(&lock, "renpy-sdk")?;
+    let (sdk_pin, sdl3) = match (manifest["version"].as_str(), manifest["sdl"].as_str()) {
+        (Some("8.5.3.26051504"), Some("2.0.20")) => ("renpy-sdk", false),
+        (Some("8.6.2.26112614"), Some("3.4.18")) => ("renpy-sdk-862", true),
+        _ => bail!(
+            "unsupported Ren'Py SDK and SDL pair in {}",
+            sdk_file.display()
+        ),
+    };
+    ensure!(
+        manifest["sha256"].as_str() == Some(get(sdk_pin)?.sha256.as_str()),
+        "Ren'Py SDK checksum disagrees with {sdk_pin}"
+    );
+    let sdk = pinned_tree(&lock, sdk_pin)?;
     let mut python_layers = vec![
         NativeLayer {
             archive: python_pin,
@@ -578,6 +590,8 @@ pub fn renpy(recipe: &Path, target: &str, static_build: bool) -> Result<Renpy> {
     let sdl_include = if static_build {
         // Static builds use the SDL headers from the target SDK.
         PathBuf::new()
+    } else if sdl3 {
+        pinned_tree(&lock, "renpy-sdl3-3418")?.join("include/SDL3")
     } else {
         pinned_tree(&lock, &renpy_host_pin("sdl2"))?.join("include")
     };
@@ -592,6 +606,21 @@ pub fn renpy(recipe: &Path, target: &str, static_build: bool) -> Result<Renpy> {
         } else {
             bail!("set RENPY_STATIC_ROOT to the target Ren'Py runtime archives for {target}");
         };
+        if sdl3 {
+            for file in [
+                "include/SDL3/SDL.h",
+                "include/SDL3/SDL_version.h",
+                "lib/libSDL3.a",
+            ] {
+                let path = root.join(file);
+                println!("cargo:rerun-if-changed={}", path.display());
+                ensure!(
+                    path.is_file(),
+                    "missing SDL3 runtime input {}",
+                    path.display()
+                );
+            }
+        }
         if target.ends_with("-linux-android") {
             let sysconfig = root
                 .join("Resources/lib")
@@ -623,9 +652,20 @@ fn renpy_android(
     sdk: &serde_json::Value,
     python: &Path,
 ) -> Result<PathBuf> {
+    let (patch, cubism) = match sdk["version"].as_str() {
+        Some("8.6.2.26112614") => (
+            "android/SDL3-offscreen-default-display.patch",
+            "CubismSdkForNative-5-r.5.zip",
+        ),
+        Some("8.5.3.26051504") => (
+            "android/SDL2-offscreen-default-display.patch",
+            "CubismSdkForNative-4-r.6.2.zip",
+        ),
+        _ => bail!("unsupported Ren'Py Android SDK"),
+    };
     let recipe_files = [
         "android_runtime.py",
-        "android/SDL2-offscreen-default-display.patch",
+        patch,
         "sdk.json",
         "../licenses/renpy/python-sources.json",
     ];
@@ -671,10 +711,7 @@ fn renpy_android(
     )?;
     let archives = build.join("tars");
     fs::create_dir_all(&archives)?;
-    for (key, name) in [
-        ("ndk", "android-ndk-r29-linux.zip"),
-        ("cubism", "CubismSdkForNative-4-r.6.2.zip"),
-    ] {
+    for (key, name) in [("ndk", "android-ndk-r29-linux.zip"), ("cubism", cubism)] {
         let archive = download(
             android[format!("{key}_url")]
                 .as_str()
