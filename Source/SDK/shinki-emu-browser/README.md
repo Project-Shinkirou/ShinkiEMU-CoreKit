@@ -66,6 +66,43 @@ close returns. No new binary interface or thread policy is required.
   requires the cooperative pump and CPU surface, and does not advertise GPU
   services. The file table does not emulate libc paths or mount an archive.
 
+### Confirmed single-file replacement
+
+Use optional `shinki.emu.file_commit` version 1 when a dependent operation
+must wait for storage. This service is independent of FileTreeV1.write and
+flush. Existing hosts and native save implementations need no changes.
+Keep native temporary-file, sync and atomic replacement code on native hosts.
+
+* Copy `FileCommitV1::from_request(req)` during open or look up the matching
+  C table. A missing service means no confirmed commits. Require it if save
+  correctness depends on receipts. Do not silently substitute a queued write.
+* On the session thread call `submit(context, id, path, bytes)` with a fresh
+  increasing nonzero u32 ID. OK accepts a copy, including zero bytes. Use
+  the same grants and limits as FileTreeV1. One slot per session. Finish
+  polling before another mutation. Do not mix unconfirmed writes into the
+  dependency chain.
+* Call `poll(context, id)` on subsequent ticks. Yield on PENDING. A terminal
+  result consumes the slot. Only OK permits a dependent save. Reads see the
+  previous complete snapshot until host confirmation, then the new file.
+  Each file has its own commit point. No multi-file atomicity is implied.
+* `cancel(context, id)` before Worker microtask dispatch returns OK and poll
+  reports CANCELLED. After dispatch cancel returns PENDING until settlement,
+  or INVALID_STATE if already settled. Always poll. Closing drops unsent work
+  and abandons outstanding observations. To guarantee a receipt, finish the
+  save state machine before closing. Manager drains its posted queue on exit.
+* The Worker offers the service only with save grants and a `host.commitFile`
+  function. It returns a Promise resolving to true only after Manager awaits
+  the ordered storage.persist call. A per-request MessagePort carries the
+  receipt. Manager 13e13bb needs the receipt integration before use.
+  IndexedDB transaction completion commits the whole journal record.
+  With a directory grant the host must also await conflict checking, any
+  replacement stream close and journal finalization. A failed or missing
+  receipt is CORE_ERROR. The journal may already contain the complete new
+  record even if directory write-back failed. The Worker rejects further
+  mutations until remount and reconciliation. This is logical single-file
+  replacement under one writer, with no promise of physical fsync, rollback,
+  cross-tab isolation or simultaneous visibility across storage backends.
+
 ### PCM and Manager integration
 
 Only append the portable module's `renderAudio` once. Replace custom audio
@@ -120,5 +157,6 @@ for the synthetic Wasm Worker test. An optional path to a feedback-enabled
 Manager audio-worklet.js adds a muted worklet consumption test. A second
 path to Manager's core-loader.js also exercises instantiate and checkedQuery
 on the compiled Wasm and synthetic adapter through blob imports. The Worker
-fixture uses a synthetic snapshot and records persistence messages in memory.
-It does not exercise IndexedDB, a real game or a deployed player.
+fixture uses a synthetic snapshot, records legacy writes in memory and tests
+confirmed writes against real IndexedDB transactions including abort and
+reopen. It does not exercise a real game or a deployed player.

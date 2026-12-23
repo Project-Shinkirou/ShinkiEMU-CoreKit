@@ -7,10 +7,30 @@
 static bool filesOnly;
 extern "C" EMSCRIPTEN_KEEPALIVE void useFilesOnly() { filesOnly = true; }
 static ShinkiEmuFileTreeV1 tree;
+static ShinkiEmuFileCommitV1 commit;
 static ShinkiEmuAudioOutputV1 audio;
 static ShinkiEmuHostServices host;
 static ShinkiEmuBytes bytes(const char *s) {
   return {reinterpret_cast<const uint8_t *>(s), strlen(s)};
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int replaceSave(unsigned id, unsigned size) {
+  if (!commit.submit) return ShinkiEmuUNSUPPORTED;
+  uint8_t data[]{9, 10};
+  assert(size <= sizeof(data));
+  return commit.submit(commit.context, id, bytes("save/b"), {data, size});
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int pollSave(unsigned id) {
+  return commit.poll(commit.context, id);
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int cancelSave(unsigned id) {
+  return commit.cancel(commit.context, id);
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int readSave() {
+  uint8_t data[2]{};
+  size_t size;
+  if (tree.read_at(tree.context, bytes("save/b"), 0, data, sizeof(data), &size)) return -1;
+  if (size == 2) assert(data[0] == 9 && data[1] == 10);
+  return int(size);
 }
 static uint8_t rgba[]{12, 34, 56, 255};
 static ShinkiEmuCpuFrameV1 cpu{{sizeof(cpu), 1},
@@ -53,11 +73,16 @@ extern "C" int shinki_emu_query(uint32_t version, const ShinkiEmuCoreApi **out) 
   core.input = [](void *, const ShinkiEmuInputEvent *, size_t, ShinkiEmuError *) { return 0; };
   core.open = [](const ShinkiEmuOpenRequest *req, ShinkiEmuOpenResult *r, ShinkiEmuError *) {
     tree = {};
+    commit = {};
     audio = {};
     host = req->host;
     for (size_t i = 0; i < req->service_count; ++i) {
       auto e = req->services[i];
       std::string_view k(reinterpret_cast<const char *>(e.name.data), e.name.len);
+      if (k == "shinki.emu.file_commit") {
+        assert(e.size == sizeof(commit) && e.version == 1);
+        commit = *static_cast<const ShinkiEmuFileCommitV1 *>(e.table);
+      }
       if (k == "shinki.emu.file_tree") tree = *static_cast<const ShinkiEmuFileTreeV1 *>(e.table);
       if (k == "shinki.emu.audio_output") audio = *static_cast<const ShinkiEmuAudioOutputV1 *>(e.table);
     }
@@ -94,7 +119,7 @@ extern "C" int shinki_emu_query(uint32_t version, const ShinkiEmuCoreApi **out) 
       audio.cancel(audio.context);
       assert(audio.flush(audio.context) == ShinkiEmuCANCELLED);
     }
-    assert(!tree.write(tree.context, bytes("save/a"), {}));
+    if (!commit.submit) assert(!tree.write(tree.context, bytes("save/a"), {}));
     return tree.flush(tree.context);
   };
   *out = &core;

@@ -2,7 +2,8 @@
 // The Worker owns one session. Always use the current heap after Wasm growth.
 namespace browser_host {
 EM_JS(int, capabilities, (), {
-  return Module.portable ? (Module.portable.audio ? 3 : 1) : 0;
+  const s = Module.portable;
+  return s ? 1 | (s.audio ? 2 : 0) | (s.commit ? 4 : 0) : 0;
 });
 EM_JS(int, fileOp, (const char *op, const uint8_t *path, size_t len, double index,
                    const uint8_t *data, size_t size, size_t *count, uint64_t *bytes,
@@ -12,6 +13,18 @@ EM_JS(int, fileOp, (const char *op, const uint8_t *path, size_t len, double inde
 });
 using Bytes = ShinkiEmuBytes;
 inline int context;
+inline const ShinkiEmuFileCommitV1 commit{
+    {sizeof(commit), 1}, &context,
+    [](void *, uint32_t id, Bytes p, Bytes src) {
+      if (!id || (src.len && !src.data)) return ShinkiEmuINVALID_ARGUMENT;
+      return fileOp("submit", p.data, p.len, id, src.data, src.len, nullptr, nullptr, nullptr);
+    },
+    [](void *, uint32_t id) {
+      return fileOp("poll", nullptr, 0, id, nullptr, 0, nullptr, nullptr, nullptr);
+    },
+    [](void *, uint32_t id) {
+      return fileOp("cancel", nullptr, 0, id, nullptr, 0, nullptr, nullptr, nullptr);
+    }};
 inline const ShinkiEmuFileTreeV1 files{
     {sizeof(files), 1}, &context,
     [](void *, Bytes p, uint32_t i, uint8_t *out, size_t cap, size_t *n, uint64_t *size, uint32_t *kind) {

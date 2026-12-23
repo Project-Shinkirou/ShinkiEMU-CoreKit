@@ -983,6 +983,23 @@ typedef struct ShinkiEmuFileTreeV1 {
   ShinkiEmuStatus (*flush)(void*);
 } ShinkiEmuFileTreeV1;
 
+/**
+ * Optional session-scoped single-file replacement. Copy during open. Call on the
+ * session thread only. Submit copies path and payload before returning OK.
+ * Use increasing nonzero IDs, one outstanding request. Poll until not PENDING;
+ * a terminal poll consumes the result. OK confirms the host transaction for
+ * one complete file. No fsync, multi-file transaction or rollback on error.
+ * Cancel returns OK only if dispatch was prevented (poll yields CANCELLED).
+ * Otherwise keep polling. Closing abandons observation of dispatched work.
+ */
+typedef struct ShinkiEmuFileCommitV1 {
+  struct ShinkiEmuHeader header;
+  void *context;
+  ShinkiEmuStatus (*submit)(void*, uint32_t, struct ShinkiEmuBytes, struct ShinkiEmuBytes);
+  ShinkiEmuStatus (*poll)(void*, uint32_t);
+  ShinkiEmuStatus (*cancel)(void*, uint32_t);
+} ShinkiEmuFileCommitV1;
+
 typedef struct ShinkiEmuAudioProgressV1 {
   uint64_t accepted_frames;
   uint64_t played_frames;

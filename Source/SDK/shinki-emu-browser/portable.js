@@ -1,5 +1,6 @@
 // Append after bindings.js in the producer module. No native filesystem mount.
 const OK = 0, UNSUPPORTED = 1, INVALID = 2, CAPACITY = 4, CANCELLED = 5, ERROR = 6, MISSING = 8
+const BUSY = 3, PENDING = 10
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true})
 function valid(path) {
@@ -51,8 +52,56 @@ function fileTree(host, userFiles) {
     const i = path.lastIndexOf('/')
     dirs.get(i < 0 ? '' : path.slice(0, i)).delete(path.slice(i + 1))
   }
-  let cachedDir, names
+  let cachedDir, names, request, lastId = 0, failed = false
+  function submit(id, path, copy) {
+    if (!Number.isInteger(id) || id <= lastId) return INVALID
+    // Validate missing ancestors before sending a replacement to the host.
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+      const parent = path.slice(0, i)
+      const existing = canonical.get(parent.toLowerCase())
+      if (existing && (parent !== existing || files.has(existing))) return INVALID
+    }
+    lastId = id
+    const slot = request = {id, status: PENDING, sent: false}
+    queueMicrotask(async () => {
+      if (slot !== request || slot.status !== PENDING) return
+      slot.sent = true
+      try {
+        const receipt = host.commitFile(path, copy)
+        if (typeof receipt?.then !== 'function' || await receipt !== true)
+          throw Error('Missing persistence receipt')
+        if (request !== slot) return
+        const record = {bytes: copy, size: copy.length}
+        if (files.has(path)) files.set(path, record)
+        else add(path, record)
+        cachedDir = undefined
+        slot.status = OK
+      } catch {
+        // The journal may already have committed before a directory error.
+        // Do not issue dependent writes until a new snapshot is mounted.
+        failed = true
+        slot.status = ERROR
+      }
+    })
+    return OK
+  }
   return (heap, op, ptr, len, index, data, size, count, bytes, kind) => {
+    if (op === 'close') {
+      request = undefined
+      return OK
+    }
+    if (op === 'poll' || op === 'cancel') {
+      if (!request || request.id !== index) return INVALID
+      if (op === 'cancel') {
+        if (request.status !== PENDING) return BUSY
+        if (request.sent) return PENDING
+        request.status = CANCELLED
+        return OK
+      }
+      const status = request.status
+      if (status !== PENDING) request = undefined
+      return status
+    }
     const view = new DataView(heap.buffer)
     if (len > 4096 || (len && !ptr) || ptr + len > heap.length || data + size > heap.length)
       return INVALID
@@ -85,6 +134,8 @@ function fileTree(host, userFiles) {
         view.setUint32(count, n, true)
       } else {
         if (!writable(path) || dirs.has(path)) return UNSUPPORTED
+        if (failed) return ERROR
+        if (request) return BUSY
         cachedDir = undefined
         if (op === 'remove') {
           if (!file) return MISSING
@@ -93,6 +144,7 @@ function fileTree(host, userFiles) {
         } else {
           if (size > 64 * 1024 * 1024) return CAPACITY
           const copy = heap.slice(data, data + size)
+          if (op === 'submit') return submit(index, path, copy)
           const record = {bytes: copy, size}
           if (!file) add(path, record)
           try { host.write(path, copy) } catch (e) {
@@ -161,7 +213,15 @@ export function openPortableSession(host, {userFiles = [], audio = false, ...opt
   if (m.activeSession) throw Error('Session already open')
   if (audio && (host.sampleRate !== 48000 || host.audioClock !== 1))
     throw Error('48 kHz worklet consumption feedback required')
-  m.portable = {file: fileTree(host, userFiles), audio: audio ? pcmQueue() : null}
+  m.portable = {
+    file: fileTree(host, userFiles),
+    commit: userFiles.length > 0 && typeof host.commitFile === 'function',
+    audio: audio ? pcmQueue() : null,
+  }
   try { return openSession(host, options) }
-  catch (error) { m.portable = undefined; throw error }
+  catch (error) {
+    m.portable.file(null, 'close')
+    m.portable = undefined
+    throw error
+  }
 }

@@ -548,6 +548,66 @@ pub struct FileTreeV1 {
     pub mkdir: Option<unsafe extern "C" fn(*mut c_void, Bytes) -> Status>,
     pub flush: Option<unsafe extern "C" fn(*mut c_void) -> Status>,
 }
+pub const FILE_COMMIT_SERVICE: &[u8] = b"shinki.emu.file_commit";
+
+/// Optional session-scoped single-file replacement. Copy during open. Call on the
+/// session thread only. Submit copies path and payload before returning OK.
+/// Use increasing nonzero IDs, one outstanding request. Poll until not PENDING;
+/// a terminal poll consumes the result. OK confirms the host transaction for
+/// one complete file. No fsync, multi-file transaction or rollback on error.
+/// Cancel returns OK only if dispatch was prevented (poll yields CANCELLED).
+/// Otherwise keep polling. Closing abandons observation of dispatched work.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FileCommitV1 {
+    pub header: Header,
+    pub context: *mut c_void,
+    pub submit: Option<unsafe extern "C" fn(*mut c_void, u32, Bytes, Bytes) -> Status>,
+    pub poll: Option<unsafe extern "C" fn(*mut c_void, u32) -> Status>,
+    pub cancel: Option<unsafe extern "C" fn(*mut c_void, u32) -> Status>,
+}
+
+impl FileCommitV1 {
+    /// # Safety
+    /// The request and declared service entries must be readable during open.
+    pub unsafe fn from_request(request: *const OpenRequest) -> Result<Option<Self>, Status> {
+        if request.is_null() || !request.is_aligned() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let Some(p) = (unsafe { (*request).service::<Self>(FILE_COMMIT_SERVICE, 1) })? else {
+            return Ok(None);
+        };
+        let h = unsafe { (*p).header };
+        if h.version != 1 || (h.size as usize) < size_of::<Self>() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let table = unsafe { *p };
+        if table.submit.is_none() || table.poll.is_none() || table.cancel.is_none() {
+            return Err(INVALID_ARGUMENT);
+        }
+        Ok(Some(table))
+    }
+}
+
+#[test]
+fn file_commit_is_optional_and_rejects_incomplete_tables() {
+    let mut req: OpenRequest = unsafe { std::mem::zeroed() };
+    req.header = Header::of::<OpenRequest>();
+    assert!(unsafe { FileCommitV1::from_request(&req) }.unwrap().is_none());
+    let mut table: FileCommitV1 = unsafe { std::mem::zeroed() };
+    table.header = Header {
+        size: size_of::<FileCommitV1>() as u32,
+        version: 1,
+    };
+    let entry = crate::ServiceEntry::new(FILE_COMMIT_SERVICE, 1, &table);
+    req.services = &entry;
+    req.service_count = 1;
+    assert_eq!(
+        unsafe { FileCommitV1::from_request(&req) }.err(),
+        Some(INVALID_ARGUMENT)
+    );
+}
+
 impl FileTreeV1 {
     /// Copy the optional session tree. Individual mutations may return UNSUPPORTED.
     /// The context expires when close returns or open fails.

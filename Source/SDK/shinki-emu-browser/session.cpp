@@ -293,6 +293,8 @@ EMSCRIPTEN_KEEPALIVE int start() {
   const int caps = browser_host::capabilities();
   if (caps & 1)
     entries.push_back({bytes("shinki.emu.file_tree"), 1, sizeof(browser_host::files), &browser_host::files});
+  if (caps & 4)
+    entries.push_back({bytes("shinki.emu.file_commit"), 1, sizeof(browser_host::commit), &browser_host::commit});
   if (caps & 2) {
     if (auto rc = lookup("shinki.emu.audio_output", marker)) return problem = rc;
     if (!marker) return problem = ShinkiEmuUNSUPPORTED;

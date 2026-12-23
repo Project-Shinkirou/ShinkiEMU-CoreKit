@@ -100,6 +100,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
       flush?.()
       if (m._statusCode()) throw failure()
     } finally {
+      m.portable?.file(null, 'close')
       m.portable?.audio?.cancel()
       m.portable = undefined
       m.activeSession = false

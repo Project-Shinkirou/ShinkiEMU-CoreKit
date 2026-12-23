@@ -31,6 +31,67 @@ const host = {
   write(path, bytes) { writes.push([path, bytes]) },
   remove(path) { writes.push([path, null]) },
 }
+async function testCommits(m, open) {
+  const db = await new Promise((resolve, reject) => {
+    const r = indexedDB.open('corekit-test', 1)
+    r.onupgradeneeded = () => r.result.createObjectStore('files')
+    r.onerror = () => reject(r.error)
+    r.onsuccess = () => resolve(r.result)
+  })
+  let abort = false, dispatched = 0
+  function commitFile(path, bytes) {
+    ++dispatched
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('files', 'readwrite')
+      tx.oncomplete = () => resolve(true)
+      tx.onabort = () => reject(Error('aborted'))
+      tx.objectStore('files').put(bytes, path)
+      if (abort) tx.abort()
+    })
+  }
+  function saved() {
+    return new Promise((resolve, reject) => {
+      const r = db.transaction('files').objectStore('files').get('save/b')
+      r.onsuccess = () => resolve(r.result)
+      r.onerror = () => reject(r.error)
+    })
+  }
+  async function poll(id) {
+    for (;;) {
+      const status = m._pollSave(id)
+      if (status !== 10) return status
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+  }
+  const opts = {userFiles: ['save/']}
+  const s = open({...host, commitFile}, opts)
+  check(m._replaceSave(1, 0) === 0 && m._pollSave(1) === 10)
+  check(m._replaceSave(2, 1) === 3 && m._cancelSave(1) === 0)
+  check(m._pollSave(1) === 5 && m._pollSave(1) === 2)
+  check(m._replaceSave(1, 0) === 2 && m._replaceSave(2, 0) === 0)
+  await Promise.resolve()
+  check(dispatched === 1 && m._cancelSave(2) === 10 && m._readSave() === -1)
+  check(await poll(2) === 0 && m._readSave() === 0 && (await saved()).length === 0)
+  check(m._replaceSave(3, 2) === 0 && m._readSave() === 0)
+  check(await poll(3) === 0 && m._readSave() === 2)
+  abort = true
+  check(m._replaceSave(4, 0) === 0 && await poll(4) === 6)
+  check(m._readSave() === 2 && m._replaceSave(5, 0) === 6)
+  s.free()
+  const saves = new Map(host.saves)
+  saves.set('save/b', await saved())
+  let late
+  const interrupted = open({...host, saves, commitFile: () => new Promise(r => { late = r })}, opts)
+  check(m._readSave() === 2 && m._replaceSave(1, 0) === 0)
+  await Promise.resolve()
+  interrupted.free()
+  const reopened = open({...host, saves, commitFile}, opts)
+  late(true)
+  await Promise.resolve()
+  check(m._readSave() === 2 && m._pollSave(1) === 2)
+  reopened.free()
+  db.close()
+}
 const options = {audio: true, userFiles: ['save/']}
 try {
   const {instance, openPortableSession, renderAudio, acknowledgeAudio} = await openModule()
@@ -69,6 +130,8 @@ try {
   instance()._useFilesOnly()
   const plain = openPortableSession({...host, audioClock: undefined}, {...options, audio: false})
   plain.step(10)
+  check(instance()._replaceSave(1, 0) === 1)
   plain.free()
+  await testCommits(instance(), openPortableSession)
   postMessage('PASS')
 } catch (error) { postMessage(String(error.stack || error)) }
