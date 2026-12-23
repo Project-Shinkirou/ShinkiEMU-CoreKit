@@ -601,8 +601,6 @@ pub fn renpy(recipe: &Path, target: &str, static_build: bool) -> Result<Renpy> {
             let root = dunce::canonicalize(root)?;
             println!("cargo:rerun-if-changed={}", root.display());
             root
-        } else if sdl3 {
-            bail!("set RENPY_STATIC_ROOT to the 8.6.2 SDL3 runtime for {target}");
         } else if target.ends_with("-linux-android") {
             renpy_android(recipe, target, &manifest, &interpreter)?
         } else {
@@ -654,9 +652,20 @@ fn renpy_android(
     sdk: &serde_json::Value,
     python: &Path,
 ) -> Result<PathBuf> {
+    let (patch, cubism) = match sdk["version"].as_str() {
+        Some("8.6.2.26112614") => (
+            "android/SDL3-offscreen-default-display.patch",
+            "CubismSdkForNative-5-r.5.zip",
+        ),
+        Some("8.5.3.26051504") => (
+            "android/SDL2-offscreen-default-display.patch",
+            "CubismSdkForNative-4-r.6.2.zip",
+        ),
+        _ => bail!("unsupported Ren'Py Android SDK"),
+    };
     let recipe_files = [
         "android_runtime.py",
-        "android/SDL2-offscreen-default-display.patch",
+        patch,
         "sdk.json",
         "../licenses/renpy/python-sources.json",
     ];
@@ -702,10 +711,7 @@ fn renpy_android(
     )?;
     let archives = build.join("tars");
     fs::create_dir_all(&archives)?;
-    for (key, name) in [
-        ("ndk", "android-ndk-r29-linux.zip"),
-        ("cubism", "CubismSdkForNative-4-r.6.2.zip"),
-    ] {
+    for (key, name) in [("ndk", "android-ndk-r29-linux.zip"), ("cubism", cubism)] {
         let archive = download(
             android[format!("{key}_url")]
                 .as_str()
