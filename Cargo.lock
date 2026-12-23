@@ -626,6 +626,8 @@ dependencies = [
  "block2",
  "coreaudio-rs",
  "dasp_sample",
+ "futures-channel",
+ "futures-util",
  "jni",
  "js-sys",
  "libc",
@@ -641,6 +643,8 @@ dependencies = [
  "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-foundation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "windows",
  "windows-core",
@@ -1651,6 +1655,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aae7115ef1161313b8f71f49487702a662ab333bd2a47bf69af410b69112a519"
 dependencies = [
  "atomic-arena",
+ "cpal",
  "glam",
  "mint",
  "pastey",
@@ -3426,10 +3431,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "shinki-emu-formats"
+version = "0.1.0"
+
+[[package]]
 name = "shinki-emu-input"
 version = "0.1.0"
 dependencies = [
  "shinki-emu-abi",
+]
+
+[[package]]
+name = "shinki-emu-playback"
+version = "0.1.0"
+dependencies = [
+ "kira",
+]
+
+[[package]]
+name = "shinki-emu-resources"
+version = "0.1.0"
+dependencies = [
+ "lru",
 ]
 
 [[package]]
@@ -3459,7 +3482,9 @@ dependencies = [
  "serde",
  "serde_json",
  "shinki-emu-abi",
+ "shinki-emu-formats",
  "shinki-emu-input",
+ "shinki-emu-resources",
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",

@@ -446,3 +446,22 @@ fn read_batch(
     }
     Ok(DecodeCompletion::Packets { packets, eof })
 }
+
+/// Whether the next batch fits. Set required_bytes to one for sources
+/// with unknown packet sizes and validate each decoded packet separately.
+pub fn batch_fits(used: (usize, usize), limits: (usize, usize), required: (usize, usize)) -> bool {
+    used.0
+        .checked_add(required.0)
+        .is_some_and(|n| n <= limits.0)
+        && used
+            .1
+            .checked_add(required.1)
+            .is_some_and(|n| n <= limits.1)
+}
+#[cfg(test)]
+#[test]
+fn batch_limits_reject_overflow() {
+    assert!(batch_fits((12, 1023), (16, 1024), (4, 1)));
+    assert!(!batch_fits((13, 0), (16, 1024), (4, 1)));
+    assert!(!batch_fits((0, usize::MAX), (16, usize::MAX), (1, 1)));
+}

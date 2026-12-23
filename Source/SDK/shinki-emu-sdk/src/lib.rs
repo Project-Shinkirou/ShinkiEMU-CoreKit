@@ -1,6 +1,10 @@
 //! Optional shared facilities for ported emulator cores, independent of engine sessions.
 #[cfg(feature = "runtime")]
 pub use shinki_emu_input as input;
+#[cfg(feature = "afs")]
+pub use shinki_emu_formats::afs;
+#[cfg(feature = "psp")]
+pub use shinki_emu_formats::psp;
 #[cfg(feature = "audio")]
 mod audio;
 #[cfg(feature = "audio")]
@@ -19,6 +23,8 @@ pub use profile::{read_configured_profile_bytes, read_game_profile, resolve_game
 mod cache;
 mod error;
 mod stage;
+#[cfg(feature = "storage")]
+pub mod storage;
 #[cfg(feature = "archive")]
 pub use archive::*;
 #[cfg(feature = "cache")]
@@ -39,7 +45,7 @@ pub use roukaku_platform_common::{WgpuOffscreenRenderer, native_wgpu_instance};
 pub use scene_textures::SceneTextureResidency;
 pub use stage::{StageCanvas, TextureAsset};
 #[cfg(feature = "text")]
-pub use text::{TextOutline, TextScene, TextSceneLayout};
+pub use text::{TextOutline, TextScene, TextSceneLayout, packaged_font};
 #[cfg(feature = "image")]
 pub use texture::TextureCache;
 
@@ -71,6 +77,8 @@ pub mod android_audio;
 
 #[cfg(feature = "runtime")]
 pub mod native;
+#[cfg(feature = "resources")]
+pub use shinki_emu_resources::ResourceCache;
 #[cfg(feature = "runtime")]
 pub mod host_audio;
 

@@ -30,6 +30,8 @@ mod services;
 mod session_menu;
 mod session_pause;
 mod surface;
+mod producer;
+pub use producer::lease_cpu;
 pub use android_context::*;
 pub use audio_output::*;
 pub use config::*;

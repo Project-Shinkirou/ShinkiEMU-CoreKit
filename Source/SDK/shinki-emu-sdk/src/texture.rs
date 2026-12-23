@@ -1,4 +1,4 @@
-use lru::LruCache;
+use crate::ResourceCache;
 use roukaku_media_core::{MediaError, TextureFrame};
 use std::{io::Cursor, num::NonZeroUsize};
 
@@ -9,8 +9,7 @@ use std::{io::Cursor, num::NonZeroUsize};
 /// Cloned frames may outlive eviction, so this limit describes cache residency,
 /// not all resources retained by a renderer or the caller.
 pub struct TextureCache {
-    entries: LruCache<String, TextureFrame>,
-    bytes: usize,
+    entries: ResourceCache<String, TextureFrame>,
     max_bytes: usize,
     max_dimension: u32,
 }
@@ -25,8 +24,7 @@ impl TextureCache {
             return Err(MediaError::message("SHINKI_EMU_SDK_TEXTURE_BUDGET"));
         }
         Ok(Self {
-            entries: LruCache::new(max_entries),
-            bytes: 0,
+            entries: ResourceCache::new(max_entries.get(), max_bytes),
             max_bytes,
             max_dimension,
         })
@@ -37,7 +35,7 @@ impl TextureCache {
     }
 
     pub fn resident_bytes(&self) -> usize {
-        self.bytes
+        self.entries.used_bytes()
     }
 
     pub fn insert(&mut self, id: String, frame: TextureFrame) -> Result<(), MediaError> {
@@ -45,20 +43,7 @@ impl TextureCache {
         if id.is_empty() || frame.rgba8.len() != expected {
             return Err(MediaError::message("SHINKI_EMU_SDK_TEXTURE_FRAME"));
         }
-        if let Some(previous) = self.entries.pop(&id) {
-            self.bytes -= previous.rgba8.len();
-        }
-        while self.bytes > self.max_bytes - expected {
-            let (_, evicted) = self
-                .entries
-                .pop_lru()
-                .ok_or_else(|| MediaError::message("SHINKI_EMU_SDK_TEXTURE_CACHE_ACCOUNTING"))?;
-            self.bytes -= evicted.rgba8.len();
-        }
-        if let Some((_, evicted)) = self.entries.push(id, frame) {
-            self.bytes -= evicted.rgba8.len();
-        }
-        self.bytes += expected;
+        self.entries.insert(id, frame, expected);
         Ok(())
     }
 
@@ -106,5 +91,26 @@ impl TextureCache {
             return Err(MediaError::message("SHINKI_EMU_SDK_TEXTURE_BOUND"));
         }
         Ok(bytes.expect("validated byte count"))
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn rejected_texture_keeps_previous_and_eviction_keeps_clones() {
+        let mut cache = TextureCache::new(NonZeroUsize::new(3).unwrap(), 8, 2).unwrap();
+        let make = |w: u32| TextureFrame {
+            width: w,
+            height: 1,
+            rgba8: vec![7; w as usize * 4].into(),
+        };
+        cache.insert("a".into(), make(1)).unwrap();
+        assert!(cache.insert("a".into(), make(3)).is_err());
+        let a = cache.get("a").unwrap();
+        cache.insert("b".into(), make(2)).unwrap();
+        assert_eq!(cache.resident_bytes(), 8);
+        assert!(cache.get("a").is_none());
+        assert_eq!(a.rgba8.len(), 4);
     }
 }

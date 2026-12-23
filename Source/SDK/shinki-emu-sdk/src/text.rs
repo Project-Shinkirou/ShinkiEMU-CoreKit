@@ -12,6 +12,31 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+/// Construct one binding with matching coverage, face index and content hash.
+/// The caller supplies the actual font license and chooses fallback ordering.
+pub fn packaged_font(
+    asset_id: &str,
+    family: &str,
+    face_index: u32,
+    license: &str,
+    target: &str,
+    profile: &str,
+    bytes: Vec<u8>,
+) -> Result<roukaku_text::PackagedFont, MediaError> {
+    Ok(roukaku_text::PackagedFont {
+        asset_id: asset_id.into(),
+        family: family.into(),
+        face_index,
+        hash: Hash256::from_sha256(&bytes),
+        license_id: license.into(),
+        subset: None,
+        coverage: roukaku_text::font_unicode_coverage(&bytes, face_index)?,
+        targets: vec![target.into()],
+        profiles: vec![profile.into()],
+        bytes,
+    })
+}
+
 /// Circular stroke around a glyph's coverage mask. Radius is in logical pixels.
 #[derive(Clone, Copy)]
 pub struct TextOutline {

@@ -1,0 +1,8 @@
+[package]
+name = "shinki-emu-resources"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+lru.workspace = true

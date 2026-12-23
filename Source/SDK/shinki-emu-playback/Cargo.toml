@@ -1,0 +1,12 @@
+[package]
+name = "shinki-emu-playback"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+audio = ["dep:kira"]
+device = ["audio", "kira/cpal"]
+
+[dependencies]
+kira = { workspace = true, optional = true }

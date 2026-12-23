@@ -1,0 +1,5 @@
+[package]
+name = "shinki-emu-formats"
+version.workspace = true
+edition.workspace = true
+publish = false

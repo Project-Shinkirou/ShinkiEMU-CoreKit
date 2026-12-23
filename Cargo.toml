@@ -6,6 +6,9 @@ members = [
     "Source/SDK/shinki-emu-sdk",
     "Source/SDK/shinki-emu-input",
     "Source/Tools/shinki-emu-build",
+    "Source/SDK/shinki-emu-resources",
+    "Source/SDK/shinki-emu-formats",
+    "Source/SDK/shinki-emu-playback",
     "Source/SDK/shinki-emu-sdk/native/roukaku-libass",
     "tools/core-ci/core-closure",
 ]

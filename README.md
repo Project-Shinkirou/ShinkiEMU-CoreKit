@@ -1,5 +1,7 @@
 # ShinkiEMU CoreKit
 
+[新核心共享运行时接入指南](docs/shared-runtime.zh-CN.md) · [Runnable Rust example](Source/SDK/shinki-emu-sdk/examples/shared_core.rs)
+
 This experimental branch targets [CoreKit v4](ABI-v4.md). Older examples below describe the released v3 baseline.
 
 Shared C ABI, SDK, native dependency recipes and packaging tools for ShinkiEMU Manager and independent core repositories. Each producer owns its engine, formats, platform matrix and release identity. The base ABI remains `shinki.emu.native.c.v4`.

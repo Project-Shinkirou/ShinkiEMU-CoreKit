@@ -1,10 +1,13 @@
 //! C ABI validation and cancellation shared by native core owners.
 use crate::runtime;
+pub mod async_text;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pump;
 use shinki_emu_abi as abi;
 use std::path::Path;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 pub struct ServiceContext {
     pub session: u64,
@@ -165,37 +168,8 @@ pub unsafe fn config_entries(
         .collect()
 }
 
-struct CpuFrameOwner<T> {
-    pixels: T,
-    count: Arc<AtomicUsize>,
-}
-unsafe extern "C" fn release_cpu<T>(owner: *mut std::ffi::c_void) {
-    if !owner.is_null() {
-        let owner = unsafe { Box::from_raw(owner.cast::<CpuFrameOwner<T>>()) };
-        owner.count.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-/// Leases own only immutable CPU pixels and their counter; returning one never touches a session.
-pub fn lease_cpu<T: Clone + Send + Sync + 'static>(
-    pixels: &T,
-    count: &Arc<AtomicUsize>,
-    bytes: fn(&T) -> &[u8],
-) -> Option<abi::CpuLease> {
-    count
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < 3).then_some(n + 1)
-        })
-        .ok()?;
-    let owner = Box::new(CpuFrameOwner {
-        pixels: pixels.clone(),
-        count: count.clone(),
-    });
-    Some(abi::CpuLease {
-        pixels: abi::Bytes::new(bytes(&owner.pixels)),
-        owner: Box::into_raw(owner).cast(),
-        release: Some(release_cpu::<T>),
-    })
-}
+/// Issue up to three independent immutable frame leases per counter.
+pub use shinki_emu_abi::lease_cpu;
 
 use crate::runtime::{SessionError, WindowCommand};
 use std::borrow::Cow;
