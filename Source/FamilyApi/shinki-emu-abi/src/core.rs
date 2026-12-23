@@ -548,6 +548,49 @@ pub struct FileTreeV1 {
     pub mkdir: Option<unsafe extern "C" fn(*mut c_void, Bytes) -> Status>,
     pub flush: Option<unsafe extern "C" fn(*mut c_void) -> Status>,
 }
+impl FileTreeV1 {
+    /// Copy the optional session tree. Individual mutations may return UNSUPPORTED.
+    /// The context expires when close returns or open fails.
+    /// # Safety
+    /// The request and all declared service entries must be readable during open.
+    pub unsafe fn from_request(request: *const OpenRequest) -> Result<Option<Self>, Status> {
+        if request.is_null() || !request.is_aligned() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let Some(p) = (unsafe { (*request).service::<Self>(FILE_TREE_SERVICE, 1) })? else {
+            return Ok(None);
+        };
+        let h = unsafe { (*p).header };
+        if h.version != 1 || (h.size as usize) < size_of::<Self>() {
+            return Err(INVALID_ARGUMENT);
+        }
+        let table = unsafe { *p };
+        if table.entry.is_none() || table.read_at.is_none() {
+            return Err(INVALID_ARGUMENT);
+        }
+        Ok(Some(table))
+    }
+}
+
+#[test]
+fn file_tree_rejects_incomplete_tables() {
+    let mut req: OpenRequest = unsafe { std::mem::zeroed() };
+    req.header = Header::of::<OpenRequest>();
+    assert!(unsafe { FileTreeV1::from_request(&req) }.unwrap().is_none());
+    let mut table: FileTreeV1 = unsafe { std::mem::zeroed() };
+    table.header = Header {
+        size: size_of::<FileTreeV1>() as u32,
+        version: 1,
+    };
+    let entry = crate::ServiceEntry::new(FILE_TREE_SERVICE, 1, &table);
+    req.services = &entry;
+    req.service_count = 1;
+    assert_eq!(
+        unsafe { FileTreeV1::from_request(&req) }.err(),
+        Some(INVALID_ARGUMENT)
+    );
+}
+
 /// Read the immutable, module-owned dispatch table. No virtual machine runs here.
 /// # Safety
 /// The query and returned table must remain valid until the module is unloaded.

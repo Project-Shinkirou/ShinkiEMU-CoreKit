@@ -1,4 +1,4 @@
-//! Thread-owned incremental media decode, independent of Engine/VN sessions.
+//! Incremental media decode, independent of Engine/VN sessions.
 //! One outstanding operation and a bounded packet batch prevent decoded payload accumulation.
 use crate::CoreError;
 pub use roukaku_media::{
@@ -6,7 +6,9 @@ pub use roukaku_media::{
     VideoColorMetadata, VideoColorRange, VideoColorTransfer, VideoFramePacket,
 };
 mod audio_stream;
+mod mpeg;
 mod native;
+pub use mpeg::MpegProgramStreamDecoder;
 mod pcm;
 mod platform;
 mod program_stream;
@@ -251,12 +253,7 @@ impl VideoDecoderWorker {
     /// Decode a bounded batch so packet throughput is independent of host frame rate.
     /// A packet larger than the byte budget fails rather than exceeding the budget.
     pub fn request_next(&mut self, packets: usize, bytes: usize) -> Result<(), CoreError> {
-        if !(1..=16).contains(&packets) || bytes == 0 || bytes > 256 * 1024 * 1024 {
-            return Err(CoreError::invalid(
-                "SHINKI_EMU_VIDEO_BATCH",
-                "invalid decode batch budget",
-            ));
-        }
+        validate_batch(packets, bytes)?;
         self.submit(Command::Next { packets, bytes })
     }
     /// Seek is serialized with decode; its generation is carried by subsequent packets.
@@ -395,6 +392,16 @@ fn run(
         }
     }
     decoder.decoder.close()
+}
+
+fn validate_batch(packets: usize, bytes: usize) -> Result<(), CoreError> {
+    if !(1..=16).contains(&packets) || bytes == 0 || bytes > 256 * 1024 * 1024 {
+        return Err(CoreError::invalid(
+            "SHINKI_EMU_VIDEO_BATCH",
+            "invalid decode batch budget",
+        ));
+    }
+    Ok(())
 }
 
 fn read_batch(

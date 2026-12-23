@@ -95,9 +95,15 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
       slot.reject(Error('Session closed'))
     }
     pending.clear()
-    m._finish()
-    m.activeSession = false
-    flush?.()
+    try {
+      m._finish()
+      flush?.()
+      if (m._statusCode()) throw failure()
+    } finally {
+      m.portable?.audio?.cancel()
+      m.portable = undefined
+      m.activeSession = false
+    }
   }
   return {
     step(now) {
@@ -160,7 +166,9 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
     pause(mask) {
       if (done || paused === Boolean(mask)) return
       paused = Boolean(mask)
-      m._setPaused(Number(paused))
+      const status = m._setPaused(Number(paused))
+      if (status && status !== 1) throw Error('Pause failed: '+status)
+      if (m.portable?.audio) m.portable.audio.paused = paused
     },
     snapshot: () => host.readSurface(),
     requestClose() { finish(); closed = true },

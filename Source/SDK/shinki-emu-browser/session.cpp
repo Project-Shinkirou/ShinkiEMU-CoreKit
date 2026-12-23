@@ -7,6 +7,7 @@ using CaptionV1 = ShinkiEmuCaptionV1;
 #include <algorithm>
 #include <cstring>
 #include <emscripten.h>
+#include "services.h"
 extern "C" int shinki_emu_query(uint32_t, const ShinkiEmuCoreApi **);
 static const ShinkiEmuCoreApi *api;
 static bool gamepad;
@@ -148,7 +149,8 @@ EM_JS(void, appendAction, (unsigned control, unsigned icon, const uint8_t *p, un
 });
 static void emit(void *, const ShinkiEmuLogRecord *) {}
 static void flush(void *) {}
-static uint32_t cancelled(void *, uint64_t) { return 0; }
+static bool closing;
+static uint32_t cancelled(void *, uint64_t) { return closing; }
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char *lastError() {
   static std::string message;
@@ -288,6 +290,15 @@ EMSCRIPTEN_KEEPALIVE int start() {
     return problem = ShinkiEmuUNSUPPORTED;
   if (videoOut->header.version != 1 || videoOut->header.size < sizeof(*videoOut) || !videoOut->frame)
     return problem = ShinkiEmuINVALID_ARGUMENT;
+  const int caps = browser_host::capabilities();
+  if (caps & 1)
+    entries.push_back({bytes("shinki.emu.file_tree"), 1, sizeof(browser_host::files), &browser_host::files});
+  if (caps & 2) {
+    if (auto rc = lookup("shinki.emu.audio_output", marker)) return problem = rc;
+    if (!marker) return problem = ShinkiEmuUNSUPPORTED;
+    entries.push_back({bytes("shinki.emu.audio_output"), 1, sizeof(browser_host::audio), &browser_host::audio});
+  }
+  closing = false;
   req.services = entries.data();
   req.service_count = entries.size();
   ShinkiEmuOpenResult opened{};
@@ -395,11 +406,10 @@ EMSCRIPTEN_KEEPALIVE void finish() {
   if (frame.cpu.release)
     frame.cpu.release(frame.cpu.owner);
   frame = {};
-  if (result.session)
-    api->close(result.session, &error);
+  closing = true;
+  problem = result.session ? api->close(result.session, &error) : 0;
   text_bridge::drop();
   text_bridge::slot={};
   result = {};
-  problem = 0;
 }
 }
