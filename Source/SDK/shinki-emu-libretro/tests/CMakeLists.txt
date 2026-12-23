@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(retro_host_test LANGUAGES C CXX)
+add_subdirectory(.. bridge)
+shinki_libretro_core(fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixture.cpp" "${HEADERS}")
+target_link_options(fixture PRIVATE -Wl,--no-undefined)
+add_executable(probe probe.cpp)
+target_include_directories(probe PRIVATE ../../../FamilyApi/shinki-emu-abi/include)
+target_link_libraries(probe PRIVATE ${CMAKE_DL_LIBS})

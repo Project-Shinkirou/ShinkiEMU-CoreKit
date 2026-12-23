@@ -2,6 +2,29 @@
 
 This C++17 frontend links one standard libretro software renderer into one module. Windows x64 uses a private clock thread and WinMM. Emscripten uses the browser clock and produces stereo samples for the Manager AudioWorklet. A module has one active session. Steam, RetroArch and external frontend processes are unnecessary.
 
+## Linux host audio
+
+On Linux the CMake helper builds a PIC shared library with Threads. Build
+linked static dependencies with PIC too. The host must supply the existing
+`shinki.emu.audio_output` v1 service advertised by this module. The emulation
+thread converts 8–192 kHz stereo s16 batches to 48 kHz stereo f32 using
+the Web bridge's nearest-sample conversion. It flushes on idle and pause.
+Writes can block outside the frame mutex. Cancellation interrupts writes
+before join. A write or flush failure surfaces through state(). The host
+chooses the device or null sink. Producers still own save paths and defaults.
+
+With HEADERS pointing to the directory containing the producer's libretro.h,
+run from this directory on Linux with assertions enabled:
+
+```sh
+cmake -S tests -B /tmp/retro-check -DHEADERS="$HEADERS"
+cmake --build /tmp/retro-check -j1
+timeout 8 /tmp/retro-check/probe /tmp/retro-check/fixture.so
+```
+
+This loads a synthetic module with a blocking mock sink. It exercises
+negotiation, stereo conversion, cancellation, failure, pause and reopen.
+
 ## Port a core
 
 1. Build the core with its normal libretro sources, without its standalone main. Supply a current libretro.h, including the VFS and v1 core options declarations. Keep the producer's third-party notices.

@@ -17,8 +17,13 @@
 #ifndef __EMSCRIPTEN__
 #include <mutex>
 #include <thread>
+#ifdef _WIN32
 #include <windows.h>
 #define EXPORT extern "C" __declspec(dllexport)
+#else
+#define SHINKI_RETRO_HOST_AUDIO
+#define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 #else
 #include <emscripten.h>
 #define EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
@@ -62,12 +67,17 @@ struct Session {
 #ifndef __EMSCRIPTEN__
   mutex lock;
   thread worker;
+#ifdef SHINKI_RETRO_HOST_AUDIO
+  ShinkiEmuAudioOutputV1 audio{};
+  atomic<bool> failed{false};
+#else
   HWAVEOUT audio = nullptr;
   struct Block {
     WAVEHDR h{};
     vector<int16_t> data;
   };
   Block blocks[8];
+#endif
 #endif
 };
 atomic<Session *> current{nullptr};
@@ -285,7 +295,7 @@ void tick(Session *s) {
     s->line.clear();
     publish(s);
   }
-#ifndef __EMSCRIPTEN__
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
   if (s->audio && !s->samples.empty())
     for (auto &b : s->blocks) {
       if (b.h.dwFlags & WHDR_INQUEUE)
@@ -330,6 +340,25 @@ int probe(B path, ShinkiEmuProbeResult *r, E *) {
   *r = {lit(producer.plugin), lit(producer.format), 9500, 0};
   return 0;
 }
+// Carry the source position across batches. Linux uses a fixed denominator
+// of 48000 to avoid rounding at integral packet boundaries.
+#if defined(SHINKI_RETRO_HOST_AUDIO) || defined(__EMSCRIPTEN__)
+unsigned convert(vector<int16_t> &v, double &phase, double source, float *out,
+                 unsigned count, double rate) {
+  unsigned i = 0;
+  for (; i < count; ++i) {
+    size_t pos = 2 * size_t(phase / rate);
+    if (pos + 1 >= v.size()) break;
+    out[2 * i] = v[pos] / 32768.f;
+    out[2 * i + 1] = v[pos + 1] / 32768.f;
+    phase += source;
+  }
+  auto consumed = min(v.size() / 2, size_t(phase / rate));
+  phase -= consumed * rate;
+  v.erase(v.begin(), v.begin() + 2 * consumed);
+  return i;
+}
+#endif
 int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
   if (!r || !out || r->header.version != 4 || r->header.size < sizeof(*r) ||
       !r->session_epoch)
@@ -339,10 +368,24 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
       reinterpret_cast<uintptr_t>(r->services) % alignof(ShinkiEmuServiceEntry) ||
       r->service_count > PTRDIFF_MAX / sizeof(*r->services))) return ShinkiEmuINVALID_ARGUMENT;
   const CaptionV1 *plain = nullptr, *view = nullptr;
+#ifdef SHINKI_RETRO_HOST_AUDIO
+  const ShinkiEmuAudioOutputV1 *sink = nullptr;
+#endif
   bool known = false;
   for (size_t i = 0; i < r->service_count; ++i) {
     const auto &e = r->services[i];
     if (!shinki_valid_key(e.name, e.version)) return ShinkiEmuINVALID_ARGUMENT;
+#ifdef SHINKI_RETRO_HOST_AUDIO
+    if (str(e.name) == "shinki.emu.audio_output" && e.version == 1) {
+      if (sink || !e.table || e.size < sizeof(*sink) ||
+          reinterpret_cast<uintptr_t>(e.table) % alignof(ShinkiEmuAudioOutputV1))
+        return ShinkiEmuINVALID_ARGUMENT;
+      sink = static_cast<const ShinkiEmuAudioOutputV1 *>(e.table);
+      if (sink->header.size < sizeof(*sink) || sink->header.version != 1 ||
+          !sink->context || !sink->write || !sink->progress || !sink->flush || !sink->cancel)
+        return ShinkiEmuINVALID_ARGUMENT;
+    }
+#endif
     if (str(e.name) != "shinki.emu.caption") continue;
     known = true;
     if (e.version != 1 && e.version != 2) continue;
@@ -357,6 +400,10 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
   if (known && !caption) return ShinkiEmuINCOMPATIBLE;
   auto owner = make_unique<Session>();
   auto s = owner.get();
+#ifdef SHINKI_RETRO_HOST_AUDIO
+  if (!sink) return ShinkiEmuINCOMPATIBLE;
+  s->audio = *sink;
+#endif
   Session *empty = nullptr;
   if (!current.compare_exchange_strong(empty, s))
     return 3;
@@ -418,18 +465,49 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
     s->surface = {1, 1, 1, 1, 1, {w, h}, {w, h}, 4u * w};
     *out = {s, 1, 1, s->surface};
 #ifndef __EMSCRIPTEN__
+#ifdef SHINKI_RETRO_HOST_AUDIO
+    if (!(s->rate >= 8000 && s->rate <= 192000)) throw 1;
+#else
     DWORD rate = DWORD(av.timing.sample_rate);
     WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 2, rate, rate * 4, 4, 16, 0};
     if (rate)
       waveOutOpen(&s->audio, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL);
+#endif
     s->worker = thread([s] {
+#ifdef SHINKI_RETRO_HOST_AUDIO
+      vector<int16_t> batch;
+      float pcm[2048];
+      bool pending = false;
+#endif
       auto deadline = chrono::steady_clock::now();
       while (!s->stop && !s->finished) {
         {
           LOCK(s);
           if (!s->paused)
             tick(s);
+#ifdef SHINKI_RETRO_HOST_AUDIO
+          batch.swap(s->samples);
+#endif
         }
+#ifdef SHINKI_RETRO_HOST_AUDIO
+        // A host write may block. Keep input and frame leases accessible.
+        const bool idle = batch.empty();
+        while (!s->stop && !batch.empty()) {
+          auto n = convert(batch, s->phase, s->rate, pcm, 1024, 48000);
+          if (n) pending = true;
+          if (n && s->audio.write(s->audio.context, pcm, n)) {
+            if (!s->stop) s->failed = true;
+            return;
+          }
+        }
+        if (pending && !s->stop && (idle || s->paused || s->finished)) {
+          if (s->audio.flush(s->audio.context)) {
+            if (!s->stop) s->failed = true;
+            return;
+          }
+          pending = false;
+        }
+#endif
         deadline += chrono::nanoseconds(s->period);
         deadline = max(deadline, chrono::steady_clock::now());
         this_thread::sleep_until(deadline);
@@ -520,11 +598,19 @@ int frame(S h, I prev, ShinkiEmuFrameSurface *f, E *) {
             [](void *p) { delete (shared_ptr<Pixels> *)p; }};
   return 0;
 }
+void cancelGame(S h) {
+  auto s = (Session *)h;
+  if (s->stop.exchange(true)) return;
+#ifdef SHINKI_RETRO_HOST_AUDIO
+  s->audio.cancel(s->audio.context);
+#endif
+}
 int closeGame(S h, E *) {
   auto s = (Session *)h;
-  s->stop = true;
+  cancelGame(h);
 #ifndef __EMSCRIPTEN__
   s->worker.join();
+#ifndef SHINKI_RETRO_HOST_AUDIO
   if (s->audio) {
     waveOutReset(s->audio);
     for (auto &b : s->blocks)
@@ -532,6 +618,7 @@ int closeGame(S h, E *) {
         waveOutUnprepareHeader(s->audio, &b.h, sizeof b.h);
     waveOutClose(s->audio);
   }
+#endif
 #endif
   if (producer.hook)
     producer.hook(nullptr);
@@ -611,6 +698,10 @@ int ext(B key, uint32_t v, const void **out) {
   static const ShinkiEmuSessionControlV1 commands{{sizeof(commands), 1}, control};
   const auto name = str(key);
   static const ShinkiEmuHeader gamepad{sizeof(ShinkiEmuHeader),1};
+#ifdef SHINKI_RETRO_HOST_AUDIO
+  static const ShinkiEmuHeader audio{sizeof(ShinkiEmuHeader), 1};
+  if (name == "shinki.emu.audio_output") *out = &audio;
+#endif
   if (name == "shinki.emu.gamepad") *out = &gamepad;
   if (name == "shinki.emu.probe") *out = &detector;
   if (name == "shinki.emu.cpu_frame") *out = &videoOut;
@@ -669,12 +760,15 @@ const ShinkiEmuCoreApi api = {
       auto s = (Session *)h;
       LOCK(s);
       *r = {};
+#ifdef SHINKI_RETRO_HOST_AUDIO
+      if (s->failed) return int(ShinkiEmuCORE_ERROR);
+#endif
       r->state = s->finished ? 5 : s->paused ? 2 : 1;
       r->context_epoch = 1;
       r->output_epoch = s->output;
       return 0;
     },
-    [](S h) { ((Session *)h)->stop = true; },
+    cancelGame,
     closeGame,
     shinki_extensions_v1<ext>};
 } // namespace
@@ -690,20 +784,8 @@ EXPORT void pullAudio(float *out, unsigned count, double rate) {
   auto s = current.load();
   if (!s || !rate)
     return;
-  auto &v = s->samples;
-  for (unsigned i = 0; i < count; i++) {
-    size_t pos = 2 * size_t(s->phase);
-    if (pos + 1 >= v.size()) {
-      out[i * 2] = out[i * 2 + 1] = 0;
-      continue;
-    }
-    out[2 * i] = v[pos] / 32768.f;
-    out[2 * i + 1] = v[pos + 1] / 32768.f;
-    s->phase += s->rate / rate;
-  }
-  auto consumed = min(v.size() / 2, size_t(s->phase));
-  s->phase -= consumed;
-  v.erase(v.begin(), v.begin() + 2 * consumed);
+  auto used = convert(s->samples, s->phase, s->rate / rate, out, count, 1);
+  fill(out + 2 * used, out + 2 * count, 0.f);
 }
 EXPORT int action(unsigned cmd) {
   return control(current.load(), cmd, nullptr);
