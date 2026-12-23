@@ -220,3 +220,8 @@ on the compiled Wasm and synthetic adapter through blob imports. The Worker
 fixture uses a synthetic snapshot, records legacy writes in memory and tests
 confirmed writes against real IndexedDB transactions including abort and
 reopen. It does not exercise a real game or a deployed player.
+
+Set COREKIT_SHARED_HEAP=1 for cross-origin isolation and extra calls with
+a shared WebAssembly.Memory in the same Chrome Worker. These exercise path
+decoding, file reads and (with COREKIT_MOVIE_TOOLS) movie output directly.
+The synthetic Emscripten session itself still uses ordinary memory.

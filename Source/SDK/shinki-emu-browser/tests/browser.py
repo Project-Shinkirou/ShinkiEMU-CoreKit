@@ -11,6 +11,16 @@ import threading
 
 from playwright.sync_api import sync_playwright
 
+shared = os.environ.get("COREKIT_SHARED_HEAP") == "1"
+
+
+class IsolatedHandler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        super().end_headers()
+
+
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp)
@@ -58,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(sys.argv[2], out / "loader.mjs")
     (out / "index.html").write_text("<!doctype html><link rel=icon href=data:,>")
     SimpleHTTPRequestHandler.extensions_map[".mjs"] = "text/javascript"
-    handler = partial(SimpleHTTPRequestHandler, directory=tmp)
+    handler = partial(IsolatedHandler if shared else SimpleHTTPRequestHandler, directory=tmp)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -66,6 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
             page = browser.new_page()
             page.on("console", lambda message: print(message.text))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
+            if shared:
+                assert page.evaluate("crossOriginIsolated")
             if len(sys.argv) > 2:
                 page.evaluate("location.hash='manager'")
             result = page.evaluate("""movie => new Promise((resolve, reject) => {

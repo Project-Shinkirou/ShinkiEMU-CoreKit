@@ -179,7 +179,8 @@ export function installMovie(m, host, Resampler) {
     open(heap, ptr, len, maxBytes, videoLimit, audioLimit) {
       if (active || !videoLimit || m.shinkiMovieGeneration >= 0x7fffffff || !ptr || !len || len > 4096 || ptr + len > heap.length) return 0
       try {
-        const path = decoder.decode(heap.subarray(ptr, ptr + len))
+        // TextDecoder rejects shared Wasm views. Snapshot only the bounded path.
+        const path = decoder.decode(heap.slice(ptr, ptr + len))
         if (/[\\:\0]/.test(path) || path.split('/').some(s => !s || s === '.' || s === '..')) return 0
         const id = host.paths.indexOf(path)
         if (id < 0 || host.paths.lastIndexOf(path) !== id) return 0

@@ -102,6 +102,15 @@ try {
   for (let i = 0; i < 2; ++i) {
     writes.length = 0
     const s = openPortableSession(host, options)
+    if (crossOriginIsolated) {
+      const shared = new Uint8Array(new WebAssembly.Memory({initial:1, maximum:1, shared:true}).buffer)
+      shared.set(new TextEncoder().encode('data/a'), 1)
+      const read = () => instance().portable.file(shared, 'read', 1, 6, 1, 32, 2, 16)
+      check(read() === 0 && shared[16] === 2 && shared[32] === 8 && shared[33] === 9)
+      shared[1] = 255
+      check(read() === 2)
+      console.log('Shared file PASS')
+    }
     const audio = instance().portable.audio
     const heap = new Uint8Array(16384 * 8 + 4)
     check(audio.write(heap, 4, 16384) === 4)

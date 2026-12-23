@@ -106,7 +106,8 @@ function fileTree(host, userFiles) {
     if (len > 4096 || (len && !ptr) || ptr + len > heap.length || data + size > heap.length)
       return INVALID
     let path
-    try { path = decoder.decode(heap.subarray(ptr, ptr + len)) } catch { return INVALID }
+    // TextDecoder rejects shared Wasm views. Snapshot only the bounded path.
+    try { path = decoder.decode(heap.slice(ptr, ptr + len)) } catch { return INVALID }
     if (!(op === 'entry' && !path) && !valid(path)) return INVALID
     path = canonical.get(path.toLowerCase()) ?? path
     const file = files.get(path)
