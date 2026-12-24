@@ -43,6 +43,7 @@ PLATFORMS = {
 SIGNED_RELEASE_PLATFORMS = {
     "aarch64-apple-ios": "ios-aarch64",
     "aarch64-unknown-linux-ohos": "ohos-aarch64",
+    "x86_64-unknown-linux-ohos": "ohos-x86_64",
 }
 # Public platform libraries are provided by the device, not redistributed.
 ANDROID_SYSTEM = frozenset("""
@@ -299,7 +300,7 @@ def fork_version(repo, commit, attribution):
     return f"{upstream['ref_kind']}-{readable}-{identity_hash}", identity
 
 
-def canonical_version(source, repo, commit, plugin_id, version, attribution):
+def canonical_version(source, repo, commit, plugin_id, version, attribution, *, release_tag=None):
     require((version is None) != (attribution is None), "supply exactly one of --version and --attribution")
     if version is not None:
         spec = product_spec(source, commit)
@@ -307,7 +308,13 @@ def canonical_version(source, repo, commit, plugin_id, version, attribution):
                 "product identity differs from the tracked producer specification")
         return product_version(version), None, spec
     fork_owner(repo, plugin_id)
-    version, identity = fork_version(repo, commit, decode_json(tracked_bytes(source, attribution, commit)))
+    allocation = decode_json(tracked_bytes(source, attribution, commit))
+    if (source / ".shinki/libretro.json").exists():
+        from libretro_plan import read_plan, selected
+        plan = read_plan(source, commit)
+        tag = release_tag or os.environ.get("SHINKI_RELEASE_TAG") or f"{plan['version']}-shinki-{allocation['release_sequence']}"
+        allocation = selected(plan, plugin_id, allocation, tag)
+    version, identity = fork_version(repo, commit, allocation)
     return version, identity, None
 
 

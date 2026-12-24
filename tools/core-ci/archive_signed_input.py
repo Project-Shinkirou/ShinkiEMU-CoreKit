@@ -36,7 +36,11 @@ def archive(args):
         checked_source(source, repo, commit)
         version, identity, _ = canonical_version(
             source, repo, commit, plugin, None, source / ".shinki/attribution.json")
-        require(target == "aarch64-apple-ios" and manifest["identity"] == identity
+        allowed = {"aarch64-apple-ios"}
+        if (source / ".shinki/libretro.json").exists():
+            from libretro_plan import read_plan
+            allowed = set(read_plan(source, commit)["targets"]) & SIGNED_RELEASE_PLATFORMS.keys()
+        require(target in allowed and manifest["identity"] == identity
                 and manifest["version"] == version and manifest["runtime"] == tracked_runtime(source, commit, target),
                 "unverified fork assembly input")
 

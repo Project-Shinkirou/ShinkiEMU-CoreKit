@@ -103,7 +103,15 @@ def validate(args):
         uploads[filename] = (root / filename, receipt["archive"])
     require(targets == set(matrix), f"missing target(s): {', '.join(sorted(set(matrix) - targets))}")
     version, fork = identity
-    if fork and targets & SIGNED_RELEASE_PLATFORMS.keys():
+    if fork and (source / ".shinki/libretro.json").exists():
+        from libretro_plan import read_plan, selected
+        plan = read_plan(source, commit)
+        allocation = decode_json(tracked_bytes(source, attribution, commit))
+        checked = selected(plan, args.plugin_id, allocation, tag)
+        require(checked["release_sequence"] == fork["release_sequence"]
+                and targets == set(plan["targets"]) and expected_schema == SCHEMA_V2,
+                "all declared libretro targets must match this release tag")
+    elif fork and targets & SIGNED_RELEASE_PLATFORMS.keys():
         plan = decode_json(tracked_bytes(source, source / ".shinki/libretro-apple.json", commit))
         require(plan["plugin_id"] == args.plugin_id and plan["tag"] == tag
                 and targets <= set(plan["targets"])
@@ -111,7 +119,7 @@ def validate(args):
                 and expected_schema == SCHEMA_V2, "unreviewed Apple fork release")
     product = fork is None
     expected_version, expected_fork, _ = canonical_version(
-        source, args.repo, commit, args.plugin_id, version if product else None, attribution)
+        source, args.repo, commit, args.plugin_id, version if product else None, attribution, release_tag=tag)
     require((version, fork) == (expected_version, expected_fork),
             "release identity does not match the tracked producer evidence")
     nightly = args.plugin_id == "crysirror-nightly"
@@ -145,6 +153,10 @@ def publish(plan):
     if all(name.endswith(("-macos-aarch64.zip", "-macos-x86_64.zip", "-ios-aarch64.zip")) for name in uploads):
         notes += ("\n\nApple builds only. Compilation and package checks passed. Game execution and audio "
                   "were not tested. iOS ZIPs require assembly and signing. Other platforms remain on their earlier tags.")
+    if any(n.endswith("-ohos-x86_64.zip") for n in uploads):
+        notes += ("\n\nDesktop, Android and Web packages are standalone. iOS and OpenHarmony "
+                  "require assembly and signing. OpenHarmony x86_64 is for QA. "
+                  "Build and packaging checks do not establish game or device compatibility.")
     pages = json.loads(gh("api", "--paginate", "--slurp", f"{base}/releases?per_page=100"))
     existing = [row for page in pages for row in page if row["tag_name"] == tag]
     require(len(existing) <= 1 and all(r["draft"] and r["target_commitish"] == commit for r in existing),

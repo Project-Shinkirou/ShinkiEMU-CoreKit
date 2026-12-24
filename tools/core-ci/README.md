@@ -133,17 +133,34 @@ After one migrated producer creates a real `cargo.jsonl` and `closure.json`, run
 
 Review the producer revision, applicable licenses and standalone targets before tagging. Use the owning repository's source at that exact commit and keep the original notices in every binary package. For forks, use the reviewed Git-tracked attribution; never reuse a release sequence or push an upstream tag to start this workflow.
 
-Use the tag convention in the [organization charter](https://github.com/Project-Shinkirou/.github/blob/main/CHARTER.md): exact SemVer for a product core (`0.1.0-beta.1`) or `<upstream-version>-shinki-<release-sequence>` for a fork (`0.4.0-fix.1-shinki-9`). The embedded package and catalog identity still use their full provenance digest. The tag must name a commit on the owner's default branch. CI validates all standalone ZIPs and checks that a Manager release is public before publishing only those ZIPs.
+Use the tag convention in the [organization charter](https://github.com/Project-Shinkirou/.github/blob/main/CHARTER.md): exact SemVer for a product core (`0.1.0-beta.1`) or `<upstream-version>-shinki-<release-sequence>` for a fork (`0.4.0-fix.1-shinki-9`). The embedded package and catalog identity still use their full provenance digest. The GitHub reusable workflow requires a commit on the owner's default branch. The Forgejo candidate path below verifies the pinned producer revision independently. CI validates all standalone ZIPs and checks that a Manager release is public before publishing only those ZIPs.
 
 For local validation without publication, run `publish_core.py --help` for the tag, target list and exact staged artifact arguments. After publication, use the normal metadata review to add the verified owner-repo asset URLs and hashes to the Manager catalog.
 
-### Native libretro producers
+### Unified libretro releases on Forgejo
 
-Use a Cargo library package whose build.rs invokes the producer recipe. Load
-libretro_ci.main from .shinki/core-ci.py using the pinned sibling CoreKit
-checkout. Declare the plugin_id, tag and targets in .shinki/libretro-apple.json.
-The native driver reports a native-shared library and inputs in OUT_DIR.
-Use core-ci.yml with standalone for macOS or signed-input and
-archive-signed-input for iOS devices. CI artifacts still require the standard
-publish_core.py tag, origin, runtime, target, identity and digest checks.
-Keep runtime tests and device signing separate from package validation.
+Use the private Forgejo producer's manual platforms.yml workflow. Each run pins
+a public GitHub producer commit on shinki/release, a CoreKit commit, and a
+candidate tag. A dispatch builds all ten ZIPs without publishing. The jobs use
+the existing Forgejo Linux, Android, OpenHarmony, Windows, macOS and iOS runners.
+They need read-only source access. No GitHub release credentials are passed to
+the build jobs. GitHub tag pushes do not run this build.
+
+The producer Rust package calls its native or Emscripten recipe via build.rs.
+forgejo-libretro.sh fetches the pinned checkout, resolves licenses and native
+dependencies and stages one verified ZIP with core.json and receipt.json.
+For iOS and OpenHarmony it verifies signed-input before archiving. A host still
+needs assembly and signing. Web uses the Manager browser packer and stage_web.py.
+
+Track the version and complete target list in .shinki/libretro.json. Reserve
+the next unused sequence in .shinki/attribution.json. Select the same
+<upstream-version>-shinki-<sequence> in the Forgejo workflow. Pin all sources
+again after any change. Never move a published tag.
+
+Download and independently verify the candidate directories from Forgejo.
+Use publish_core.py with the exact GitHub source, tag, attribution, all ten
+targets and one --artifact per directory. Run without --publish first.
+After release approval, create the immutable tag at that same commit and use
+the authenticated maintainer gh environment for --publish. Catalog, Web
+profile and portal review remain separate. Never substitute a local build for
+a missing runner artifact.

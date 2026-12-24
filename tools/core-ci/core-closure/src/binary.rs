@@ -299,6 +299,7 @@ pub(crate) fn system(name: &str, target: &str) -> bool {
         // Linux desktop ABI supplied by the supported distribution, not bundled
         // from the developer machine. Keep versioned SONAMEs explicit.
         "libstdc++.so.6",
+        "libz.so.1",
         "libgomp.so.1",
         "libfontconfig.so.1",
         "libudev.so.1",
