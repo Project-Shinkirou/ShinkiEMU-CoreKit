@@ -82,12 +82,18 @@ fn register_uploads<E>(
         let target = commands
             .iter()
             .filter_map(|command| {
-                let SceneCommand::Sprite {
+                let (SceneCommand::SampledSprite {
                     texture_id,
                     source: crop,
                     destination,
                     ..
-                } = command
+                }
+                | SceneCommand::Sprite {
+                    texture_id,
+                    source: crop,
+                    destination,
+                    ..
+                }) = command
                 else {
                     return None;
                 };

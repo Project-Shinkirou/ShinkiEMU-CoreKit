@@ -152,3 +152,22 @@ while let Some(tick) = pump.next_tick(|| services.is_cancelled()) {
 ### 与 RoukakuEngine 配合
 
 在同级目录检出匹配版本的 RoukakuEngine。生产者工作区可以在 workspace.dependencies 中声明 `roukaku-legacy-media = { path = "../RoukakuEngine/Engine/Source/Runtime/roukaku-legacy-media" }`。它使用独立的字节、时间和像素参数。构建旧版核心所需的 roukaku-media-core、roukaku-text 等跨包类型仍以对应的 CoreKit 锁定版本为准。无需更改 Manager 的发现规则。
+
+## 按显示帧处理输入与图集采样
+
+通过 `SceneOutput::hosted_target()` 取得宿主目标。支持 `supports_presentation_feedback()` 时，用 `latest_displayed()` 驱动显示状态，用 `resolve_displayed(input.displayed)` 处理历史点击。以会话、目标和 sequence 为键保存命中区域与读档代次。不要将 generation 当作 sequence。查询无结果、过期或读档代次不符时忽略旧输入。反馈不等待 GPU，也不保证物理屏幕已经扫描到该帧。
+
+在 `supports_sprite_sampling()` 为真时，可将普通 Sprite 换成下面的绘制命令。背景可改用 `TextureFilter2D::Linear`。旧宿主继续使用 Sprite，对需要隔离的图块可先单独裁图。
+
+```rust
+use roukaku_media_core::{BlendMode, RectI, SceneCommand, TextureFilter2D};
+let button = SceneCommand::SampledSprite {
+    id: "choice".into(), texture_id: "buttons".into(),
+    source: Some(RectI::new(32, 0, 32, 16)),
+    destination: RectI::new(8, 8, 96, 48),
+    opacity: 1.0, blend: BlendMode::Alpha,
+    texture_filter: TextureFilter2D::Nearest, clamp_to_source: true,
+};
+```
+
+源矩形按原纹理逻辑坐标定义，右边和下边不包含在内。启用边界限制后，采样坐标在片元阶段限制到对应物理像素中心范围，不改变四边形的覆盖区域。详见 [ABI v4](../ABI-v4.md#optional-gpu-scene-services)。

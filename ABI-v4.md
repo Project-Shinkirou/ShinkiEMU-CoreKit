@@ -121,3 +121,45 @@ pad by default. HANDLE_BACK opts into a separate BACK request even in LEGACY
 mode. Write 1 to handled only after accepting it, otherwise leave zero.
 Dispatch must not run the VM or retain borrowed pointers. Host UI wins hit
 testing. Contacts never transfer owners mid-press. Losing focus cancels them.
+
+## Optional GPU scene services
+
+These independent version 1 services are entries in `OpenRequest.services`.
+Check the entry name, version, size, alignment and header. Copy tables at open,
+stop all callers before close and keep the original GPU scene service layout.
+
+* `shinki.emu.presentation_feedback` supplies `GpuPresentationFeedbackV1`.
+  Pass the session epoch and either a null identity for the latest accepted
+  scene or the exact `InputV1.displayed` identity for a historical hit test.
+  On OK the result includes the complete identity, target and submitted
+  sequence. PENDING means no matching retained presentation. STALE_CONTEXT
+  denotes a different or expired session. The callback never waits for GPU
+  completion. Acceptance is the renderer updating the interaction surface.
+  It does not establish physical scanout. Unpresented submissions may be
+  skipped. Manager retains the last 256 accepted scene records, including
+  native raster frames. Target destruction does not invalidate old input.
+* `shinki.emu.sprite_sampling` supplies a Header marker. With this marker use
+  `GPU_SAMPLED_SPRITE` (16) with the same fields as `GPU_SPRITE`. Combine a
+  blend mode in the low byte of `mode` with `GPU_SAMPLE_LINEAR` (0) or
+  `GPU_SAMPLE_NEAREST` (0x100) and optional `GPU_CLAMP_TO_SOURCE` (0x200).
+  Other bits are invalid. Source rectangles are half-open logical texel
+  regions. An absent source selects the entire texture. Clamping limits the
+  interpolated UVs to physical texel centers inside that rectangle after
+  asset scaling, without shrinking the quad. Without clamping, linear
+  samples may include neighboring atlas entries. The original sprite opcode
+  retains its original behavior. This setting does not change final window scaling.
+
+Rust producers using the gpu-render feature can query a hosted target through
+`SceneOutput::hosted_target()`. Check `supports_presentation_feedback()` and
+call `latest_displayed()` or `resolve_displayed(identity)`. Match both target
+and sequence against the retained game state. If no match exists, discard
+stale clicks instead of guessing the latest submitted sequence. Maintain a
+game-side load generation to reject input predating a rollback.
+
+Use `SceneOutput::supports_sprite_sampling()` before submitting
+`SceneCommand::SampledSprite` with `TextureFilter2D::Nearest` or
+`TextureFilter2D::Linear` and `clamp_to_source`. On older hosts choose
+`SceneCommand::Sprite` explicitly or use an isolated texture. Unnegotiated
+sampled commands are rejected before submission. Use the same Roukaku
+revision as the SDK for Rust scene types and handle the new enum variant in
+exhaustive matches.

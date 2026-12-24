@@ -11,6 +11,34 @@ const RASTER: Extent = Extent {
 };
 const CHECKPOINT: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
+#[test]
+fn sampled_sprite_roundtrip_and_invalid_flags() {
+    use roukaku_media_core::TextureFilter2D;
+    for texture_filter in [TextureFilter2D::Linear, TextureFilter2D::Nearest] {
+        for clamp_to_source in [false, true] {
+            let cmd = SceneCommand::SampledSprite {
+                id: "sprite".into(),
+                texture_id: "atlas".into(),
+                source: Some(RectI::new(1, 0, 2, 3)),
+                destination: RectI::new(1, 1, 4, 6),
+                opacity: 0.5,
+                blend: BlendMode::Add,
+                texture_filter,
+                clamp_to_source,
+            };
+            let mut wire = encode_command(&cmd, &mut Vec::new()).unwrap();
+            assert_eq!(wire.op, GPU_SAMPLED_SPRITE);
+            let mut budget = 0;
+            assert_eq!(unsafe { decode_command(&wire, &mut budget) }.unwrap(), cmd);
+            wire.mode |= 1 << 16;
+            assert_eq!(
+                unsafe { decode_command(&wire, &mut budget) }.unwrap_err(),
+                INVALID_ARGUMENT
+            );
+        }
+    }
+}
+
 fn wire_frame(commands: &[GpuSceneCommandV1]) -> GpuSceneFrameV1 {
     GpuSceneFrameV1 {
         header: Header::of::<GpuSceneFrameV1>(),
@@ -458,6 +486,90 @@ fn asset_decode_validates_metadata_and_retains_source_pixels() {
 }
 
 #[test]
+fn optional_feedback_and_sampling_negotiate_independently() {
+    unsafe extern "C" fn query(
+        _: *mut c_void,
+        epoch: u64,
+        id: *const abi::FrameIdentity,
+        out: *mut GpuPresentationInfoV1,
+    ) -> Status {
+        let identity = abi::FrameIdentity {
+            session_epoch: epoch,
+            output_epoch: 1,
+            generation: 3,
+        };
+        if !id.is_null() && unsafe { *id } != identity {
+            return PENDING;
+        }
+        unsafe {
+            out.write(GpuPresentationInfoV1 {
+                identity,
+                target: 17,
+                sequence: 42,
+            })
+        };
+        OK
+    }
+    let probe = Mutex::new(HostProbe::default());
+    let context = ptr::from_ref(&probe).cast_mut().cast();
+    let service = GpuSceneServiceV1 {
+        version: 1,
+        size: std::mem::size_of::<GpuSceneServiceV1>() as u32,
+        context,
+        create: Some(create),
+        submit: Some(submit),
+        capture: Some(capture),
+        destroy: Some(destroy),
+    };
+    let feedback = GpuPresentationFeedbackV1 {
+        header: GpuPresentationFeedbackV1::HEADER,
+        context,
+        query: Some(query),
+    };
+    let services = [
+        ServiceEntry::new(GPU_SCENE_SERVICE, 1, &service),
+        ServiceEntry::new(GPU_PRESENTATION_SERVICE, 1, &feedback),
+        ServiceEntry::new(GPU_SPRITE_SAMPLING_SERVICE, 1, &GPU_SPRITE_SAMPLING_MARKER),
+    ];
+    let mut raw = open_prefix();
+    raw.services = services.as_ptr();
+    let frame = SceneFrame {
+        sequence: 42,
+        width: 2,
+        height: 1,
+        clear_rgba: [0; 4],
+        semantics: None,
+        commands: vec![SceneCommand::SampledSprite {
+            id: "item".into(),
+            texture_id: "pair".into(),
+            source: None,
+            destination: RectI::new(0, 0, 2, 1),
+            opacity: 1.,
+            blend: BlendMode::Alpha,
+            texture_filter: roukaku_media_core::TextureFilter2D::Nearest,
+            clamp_to_source: true,
+        }],
+    };
+    for count in 1..=3 {
+        raw.service_count = count;
+        let host = unsafe { GpuSceneHost::from_request(&raw) }
+            .unwrap()
+            .unwrap();
+        let mut client = host.create().unwrap().unwrap();
+        assert_eq!(client.supports_presentation_feedback(), count >= 2);
+        if count >= 2 {
+            let p = client.latest_displayed().unwrap().unwrap();
+            assert_eq!((p.target, p.sequence), (client.target_id(), 42));
+            assert_eq!(client.resolve_displayed(p.identity).unwrap(), Some(p));
+            assert_eq!(client.resolve_displayed(Default::default()).unwrap(), None);
+        }
+        assert_eq!(client.supports_sprite_sampling(), count == 3);
+        assert_eq!(client.submit(&frame, LOGICAL).is_ok(), count == 3);
+        assert_eq!(probe.lock().unwrap().submitted.is_some(), count == 3);
+    }
+}
+
+#[test]
 fn client_preserves_scene_order_and_captures_only_on_request() {
     let base = open_prefix();
     assert!(
@@ -492,6 +604,9 @@ fn client_preserves_scene_order_and_captures_only_on_request() {
         scope
             .spawn(move || {
                 let mut client = host.create().unwrap().unwrap();
+                assert!(!client.supports_sprite_sampling());
+                assert!(!client.supports_presentation_feedback());
+                assert_eq!(client.latest_displayed().unwrap(), None);
                 let glyphs: Arc<[_]> = [GlyphInstance {
                     resource_id: "glyph".into(),
                     x: -1,

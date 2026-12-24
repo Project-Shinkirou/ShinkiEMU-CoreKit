@@ -42,14 +42,14 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 wgpu = { version = "30.0.1", features = ["static-dxc"] }
 windows = { version = "0.62.2", default-features = false }
-roukaku-byte-source = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-media-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-platform = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-platform-common = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-subtitle = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
-roukaku-text = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "4dcf89ad63e3fe5d851d56c9e072863fefc8def4" }
+roukaku-byte-source = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-media-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-platform = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-platform-common = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-subtitle = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-text = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
 
 [patch."https://github.com/Project-Shinkirou/RoukakuEngine"]
 roukaku-libass = { path = "Source/SDK/shinki-emu-sdk/native/roukaku-libass" }

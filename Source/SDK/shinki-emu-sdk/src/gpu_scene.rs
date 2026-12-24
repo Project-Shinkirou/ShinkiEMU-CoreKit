@@ -23,6 +23,8 @@ type RegisterFilteredAsset =
 /// Copy of the optional service table and the open request's session epoch.
 #[derive(Clone, Copy)]
 pub struct GpuSceneHost {
+    feedback: Option<GpuPresentationFeedbackV1>,
+    sampling: bool,
     service: GpuSceneServiceV1,
     present_raster: Option<PresentRaster>,
     register_filtered_asset: Option<RegisterFilteredAsset>,
@@ -68,7 +70,36 @@ impl GpuSceneHost {
                 }
                 None => None,
             };
+        let req = unsafe { &*request };
+        let sampling = match unsafe { req.service::<Header>(GPU_SPRITE_SAMPLING_SERVICE, 1)? } {
+            Some(p) => {
+                let h = unsafe { *p };
+                if h.version != 1 || h.size < GPU_SPRITE_SAMPLING_MARKER.size {
+                    return Err(INVALID_ARGUMENT);
+                }
+                true
+            }
+            None => false,
+        };
+        let feedback =
+            match unsafe { req.service::<GpuPresentationFeedbackV1>(GPU_PRESENTATION_SERVICE, 1)? }
+            {
+                Some(p) => {
+                    let h = unsafe { (*p).header };
+                    if h.version != 1 || h.size < GpuPresentationFeedbackV1::HEADER.size {
+                        return Err(INVALID_ARGUMENT);
+                    }
+                    let f = unsafe { *p };
+                    if f.context.is_null() || f.query.is_none() {
+                        return Err(INVALID_ARGUMENT);
+                    }
+                    Some(f)
+                }
+                None => None,
+            };
         Ok(Some(Self {
+            feedback,
+            sampling,
             service,
             present_raster,
             register_filtered_asset,
@@ -96,6 +127,9 @@ impl GpuSceneHost {
                 })?;
                 Ok(Some(GpuSceneClient {
                     service: self.service,
+                    feedback: self.feedback,
+                    sampling: self.sampling,
+                    session_epoch: self.session_epoch,
                     present_raster: self.present_raster,
                     register_filtered_asset: self.register_filtered_asset,
                     target,
@@ -115,9 +149,12 @@ impl GpuSceneHost {
 
 /// Core-worker owner of one ordered host scene target.
 pub struct GpuSceneClient {
+    feedback: Option<GpuPresentationFeedbackV1>,
+    sampling: bool,
     service: GpuSceneServiceV1,
     present_raster: Option<PresentRaster>,
     register_filtered_asset: Option<RegisterFilteredAsset>,
+    session_epoch: u64,
     target: NonZeroU64,
     commands: Vec<GpuSceneCommandV1>,
     glyphs: Vec<GpuGlyphV1>,
@@ -125,6 +162,53 @@ pub struct GpuSceneClient {
 }
 
 impl GpuSceneClient {
+    pub fn target_id(&self) -> u64 {
+        self.target.get()
+    }
+    pub fn supports_sprite_sampling(&self) -> bool {
+        self.sampling
+    }
+    pub fn supports_presentation_feedback(&self) -> bool {
+        self.feedback.is_some()
+    }
+    pub fn latest_displayed(&self) -> Result<Option<GpuPresentationInfoV1>, Status> {
+        self.presentation(None)
+    }
+    pub fn resolve_displayed(
+        &self,
+        identity: abi::FrameIdentity,
+    ) -> Result<Option<GpuPresentationInfoV1>, Status> {
+        self.presentation(Some(identity))
+    }
+    fn presentation(
+        &self,
+        id: Option<abi::FrameIdentity>,
+    ) -> Result<Option<GpuPresentationInfoV1>, Status> {
+        let Some(service) = self.feedback else {
+            return Ok(None);
+        };
+        let mut out = GpuPresentationInfoV1::default();
+        match unsafe {
+            service.query.unwrap()(
+                service.context,
+                self.session_epoch,
+                id.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+                &mut out,
+            )
+        } {
+            OK if out.identity.session_epoch == self.session_epoch
+                && out.target != 0
+                && out.sequence != 0
+                && id.is_none_or(|i| i == out.identity) =>
+            {
+                Ok(Some(out))
+            }
+            OK => Err(INVALID_ARGUMENT),
+            PENDING => Ok(None),
+            e => Err(e),
+        }
+    }
+
     /// Reports whether the host provides the registration callback.
     pub fn supports_asset_filter(&self) -> bool {
         self.register_filtered_asset.is_some()
@@ -182,6 +266,9 @@ impl GpuSceneClient {
         validate_extents(logical, raster).map_err(encode_error)?;
         let encoded = encode(&frame.commands, &mut self.commands, &mut self.glyphs);
         let result = encoded.map_err(encode_error).and_then(|()| {
+            if !self.sampling && self.commands.iter().any(|cmd| cmd.op == GPU_SAMPLED_SPRITE) {
+                return Err(encode_error(UNSUPPORTED));
+            }
             let wire = GpuSceneFrameV1 {
                 header: Header::of::<GpuSceneFrameV1>(),
                 sequence: frame.sequence,
@@ -503,7 +590,16 @@ fn encode_command(
             wire.resource = label_bytes(resource_id)?;
             GPU_RELEASE_RESOURCE
         }
-        Sprite {
+        SampledSprite {
+            id,
+            texture_id,
+            source,
+            destination,
+            opacity,
+            blend,
+            ..
+        }
+        | Sprite {
             id,
             texture_id,
             source,
@@ -520,7 +616,22 @@ fn encode_command(
             wire.rect = encode_rect(*destination);
             wire.opacity = unit_opacity(*opacity)?;
             wire.mode = encode_blend(*blend);
-            GPU_SPRITE
+            if let SampledSprite {
+                texture_filter,
+                clamp_to_source,
+                ..
+            } = command
+            {
+                if *texture_filter == roukaku_media_core::TextureFilter2D::Nearest {
+                    wire.mode |= GPU_SAMPLE_NEAREST;
+                }
+                if *clamp_to_source {
+                    wire.mode |= GPU_CLAMP_TO_SOURCE;
+                }
+                GPU_SAMPLED_SPRITE
+            } else {
+                GPU_SPRITE
+            }
         }
         GlyphRun {
             id,
@@ -914,6 +1025,25 @@ unsafe fn decode_command(
         GPU_RELEASE_RESOURCE => ReleaseResource {
             resource_id: unsafe { decode_label(wire.resource)? },
         },
+        GPU_SAMPLED_SPRITE => {
+            if wire.mode & !(0xff | GPU_SAMPLE_NEAREST | GPU_CLAMP_TO_SOURCE) != 0 {
+                return Err(INVALID_ARGUMENT);
+            }
+            SampledSprite {
+                id: unsafe { decode_label(wire.id)? },
+                texture_id: unsafe { decode_label(wire.resource)? },
+                source: source_rect(wire.source)?,
+                destination: decode_rect(wire.rect),
+                opacity: unit_opacity(wire.opacity)?,
+                blend: decode_blend(wire.mode & 0xff)?,
+                texture_filter: if wire.mode & GPU_SAMPLE_NEAREST != 0 {
+                    roukaku_media_core::TextureFilter2D::Nearest
+                } else {
+                    roukaku_media_core::TextureFilter2D::Linear
+                },
+                clamp_to_source: wire.mode & GPU_CLAMP_TO_SOURCE != 0,
+            }
+        }
         GPU_SPRITE => Sprite {
             id: unsafe { decode_label(wire.id)? },
             texture_id: unsafe { decode_label(wire.resource)? },

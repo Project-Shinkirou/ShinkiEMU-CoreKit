@@ -102,6 +102,18 @@ impl SceneOutput {
         matches!(self.inner, Output::Hosted { .. })
     }
 
+    pub fn hosted_target(&self) -> Option<&super::GpuSceneClient> {
+        match &self.inner {
+            Output::Hosted { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    pub fn supports_sprite_sampling(&self) -> bool {
+        self.hosted_target()
+            .is_none_or(|target| target.supports_sprite_sampling())
+    }
+
     pub fn supports_asset_filter(&self) -> bool {
         matches!(&self.inner, Output::Hosted { target, .. } if target.supports_asset_filter())
     }

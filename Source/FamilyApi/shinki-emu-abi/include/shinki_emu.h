@@ -212,6 +212,17 @@
 
 #define ShinkiEmuGPU_UPDATE_TEXTURE 15
 
+/**
+ * Only when the host supplies the sampling v1 marker. Low byte is blend.
+ */
+#define ShinkiEmuGPU_SAMPLED_SPRITE 16
+
+#define ShinkiEmuGPU_SAMPLE_LINEAR 0
+
+#define ShinkiEmuGPU_SAMPLE_NEAREST 256
+
+#define ShinkiEmuGPU_CLAMP_TO_SOURCE 512
+
 #define ShinkiEmuGPU_BLEND_ALPHA 1
 
 #define ShinkiEmuGPU_BLEND_ADD 2
@@ -1192,6 +1203,27 @@ typedef struct ShinkiEmuGpuSceneServiceV2 {
                                     const struct ShinkiEmuGpuRasterFrameV2*,
                                     struct ShinkiEmuError*);
 } ShinkiEmuGpuSceneServiceV2;
+
+typedef struct ShinkiEmuGpuPresentationInfoV1 {
+  struct ShinkiEmuFrameIdentity identity;
+  uint64_t target;
+  uint64_t sequence;
+} ShinkiEmuGpuPresentationInfoV1;
+
+/**
+ * Session-scoped. Copy at open and stop all callers before close.
+ * Pass null for latest, or the complete displayed input identity.
+ * OK writes a renderer-accepted scene. PENDING means no retained match.
+ * No GPU wait or guarantee of physical scanout.
+ */
+typedef struct ShinkiEmuGpuPresentationFeedbackV1 {
+  struct ShinkiEmuHeader header;
+  void *context;
+  ShinkiEmuStatus (*query)(void*,
+                           uint64_t,
+                           const struct ShinkiEmuFrameIdentity*,
+                           struct ShinkiEmuGpuPresentationInfoV1*);
+} ShinkiEmuGpuPresentationFeedbackV1;
 
 /**
  * Load-time request for a GPU-filtered texture in the scene resource namespace.

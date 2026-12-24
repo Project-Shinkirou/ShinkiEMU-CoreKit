@@ -29,6 +29,50 @@ pub const GPU_POP_TRANSFORM: u32 = 12;
 pub const GPU_MASK_REVEAL: u32 = 13;
 pub const GPU_TEXTURE: u32 = 14;
 pub const GPU_UPDATE_TEXTURE: u32 = 15;
+/// Only when the host supplies the sampling v1 marker. Low byte is blend.
+pub const GPU_SAMPLED_SPRITE: u32 = 16;
+pub const GPU_SAMPLE_LINEAR: u32 = 0;
+pub const GPU_SAMPLE_NEAREST: u32 = 256;
+pub const GPU_CLAMP_TO_SOURCE: u32 = 512;
+pub const GPU_SPRITE_SAMPLING_SERVICE: &[u8] = b"shinki.emu.sprite_sampling";
+pub const GPU_PRESENTATION_SERVICE: &[u8] = b"shinki.emu.presentation_feedback";
+pub static GPU_SPRITE_SAMPLING_MARKER: Header = Header {
+    size: std::mem::size_of::<Header>() as u32,
+    version: 1,
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct GpuPresentationInfoV1 {
+    pub identity: crate::FrameIdentity,
+    pub target: u64,
+    pub sequence: u64,
+}
+
+/// Session-scoped. Copy at open and stop all callers before close.
+/// Pass null for latest, or the complete displayed input identity.
+/// OK writes a renderer-accepted scene. PENDING means no retained match.
+/// No GPU wait or guarantee of physical scanout.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpuPresentationFeedbackV1 {
+    pub header: Header,
+    pub context: *mut c_void,
+    pub query: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            u64,
+            *const crate::FrameIdentity,
+            *mut GpuPresentationInfoV1,
+        ) -> Status,
+    >,
+}
+impl GpuPresentationFeedbackV1 {
+    pub const HEADER: Header = Header {
+        size: std::mem::size_of::<Self>() as u32,
+        version: 1,
+    };
+}
 
 pub const GPU_BLEND_ALPHA: u32 = 1;
 pub const GPU_BLEND_ADD: u32 = 2;
