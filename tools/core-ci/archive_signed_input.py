@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a public release ZIP from a verified first-party signed input."""
+"""Create a public release ZIP from a verified signed input."""
 
 import argparse
 import os
@@ -28,8 +28,17 @@ def archive(args):
     manifest_path = directory / "core.json"
     manifest = json_doc(manifest_path)
     origin = json_doc(directory / "origin.json")
-    require(manifest["schema"] == SCHEMA_V2 and "identity" not in manifest,
-            "expected a first-party v2 signed input")
+    require(manifest["schema"] == SCHEMA_V2, "expected a v2 signed input")
+    if "identity" in manifest:
+        from stage_core import canonical_version, checked_source, tracked_runtime
+        source = args.source.resolve()
+        repo, commit = origin["repo"], origin["commit"]
+        checked_source(source, repo, commit)
+        version, identity, _ = canonical_version(
+            source, repo, commit, plugin, None, source / ".shinki/attribution.json")
+        require(target == "aarch64-apple-ios" and manifest["identity"] == identity
+                and manifest["version"] == version and manifest["runtime"] == tracked_runtime(source, commit, target),
+                "unverified fork assembly input")
 
     build_args = SimpleNamespace(**vars(args), mode="signed-input")
     build_args.cargo_messages = Path(os.path.abspath(args.cargo_messages))

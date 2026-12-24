@@ -136,3 +136,14 @@ Review the producer revision, applicable licenses and standalone targets before 
 Use the tag convention in the [organization charter](https://github.com/Project-Shinkirou/.github/blob/main/CHARTER.md): exact SemVer for a product core (`0.1.0-beta.1`) or `<upstream-version>-shinki-<release-sequence>` for a fork (`0.4.0-fix.1-shinki-9`). The embedded package and catalog identity still use their full provenance digest. The tag must name a commit on the owner's default branch. CI validates all standalone ZIPs and checks that a Manager release is public before publishing only those ZIPs.
 
 For local validation without publication, run `publish_core.py --help` for the tag, target list and exact staged artifact arguments. After publication, use the normal metadata review to add the verified owner-repo asset URLs and hashes to the Manager catalog.
+
+### Native libretro producers
+
+Use a Cargo library package whose build.rs invokes the producer recipe. Load
+libretro_ci.main from .shinki/core-ci.py using the pinned sibling CoreKit
+checkout. Declare the plugin_id, tag and targets in .shinki/libretro-apple.json.
+The native driver reports a native-shared library and inputs in OUT_DIR.
+Use core-ci.yml with standalone for macOS or signed-input and
+archive-signed-input for iOS devices. CI artifacts still require the standard
+publish_core.py tag, origin, runtime, target, identity and digest checks.
+Keep runtime tests and device signing separate from package validation.

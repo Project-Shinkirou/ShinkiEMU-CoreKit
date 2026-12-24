@@ -3,6 +3,14 @@ name: Build and stage one ShinkiEMU core
 on:
   workflow_call:
     inputs:
+      archive-signed-input:
+        description: Stage a release ZIP for a signed-host input
+        type: boolean
+        default: false
+      submodules:
+        description: Checkout strategy for producer submodules
+        type: string
+        default: recursive
       source-commit:
         description: Exact producer revision for generated builds (defaults to the triggering SHA)
         type: string
@@ -91,7 +99,7 @@ jobs:
           ref: ${{ inputs.source-commit || github.sha }}
           path: producer
           persist-credentials: false
-          submodules: recursive
+          submodules: ${{ inputs.submodules }}
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: Project-Shinkirou/ShinkiEMU-CoreKit
@@ -152,10 +160,21 @@ jobs:
         run: |
           python -B corekit/tools/core-ci/verify_core_asset.py core-artifact \
             --target "$CORE_TARGET" --plugin-id "$CORE_PLUGIN" --mode "$CORE_MODE"
+      - name: Archive verified assembly input
+        if: inputs.archive-signed-input
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CORE_MODE" == signed-input ]]
+          python -B corekit/tools/core-ci/archive_signed_input.py \
+            --stage core-artifact --source producer --cargo-messages core-build-input/cargo.jsonl \
+            --closure core-build-input/closure.json --output assembly-artifact \
+            --plugin-id "$CORE_PLUGIN" --target "$CORE_TARGET" --producer "$CORE_PRODUCER" \
+            --library-package "${CORE_LIBRARY_PACKAGE:-$CORE_PRODUCER}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event.repository.private == true || inputs.upload == true
         with:
           name: ${{ inputs.mode }}-${{ inputs.plugin-id }}-${{ inputs.target }}
-          path: core-artifact/
+          path: ${{ inputs.archive-signed-input && 'assembly-artifact/' || 'core-artifact/' }}
           if-no-files-found: error
           compression-level: 0

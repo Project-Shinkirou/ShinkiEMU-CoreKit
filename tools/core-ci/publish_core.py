@@ -103,8 +103,12 @@ def validate(args):
         uploads[filename] = (root / filename, receipt["archive"])
     require(targets == set(matrix), f"missing target(s): {', '.join(sorted(set(matrix) - targets))}")
     version, fork = identity
-    require(fork is None or targets <= PLATFORMS.keys() | WEB_TARGETS.keys(),
-            "only first-party producers may publish signed-host inputs")
+    if fork and targets & SIGNED_RELEASE_PLATFORMS.keys():
+        plan = decode_json(tracked_bytes(source, source / ".shinki/libretro-apple.json", commit))
+        require(plan["plugin_id"] == args.plugin_id and plan["tag"] == tag
+                and targets <= set(plan["targets"])
+                and targets <= {"aarch64-apple-ios", "aarch64-apple-darwin", "x86_64-apple-darwin"}
+                and expected_schema == SCHEMA_V2, "unreviewed Apple fork release")
     product = fork is None
     expected_version, expected_fork, _ = canonical_version(
         source, args.repo, commit, args.plugin_id, version if product else None, attribution)
@@ -138,6 +142,9 @@ def publish(plan):
     require_public_repo(repo)
     notes = (f"Producer: [`{commit}`](https://github.com/{repo}/tree/{commit}). "
              f"Manager: [{manager}](https://github.com/{MANAGER}/releases/tag/{quote(manager, safe='')}).")
+    if all(name.endswith(("-macos-aarch64.zip", "-macos-x86_64.zip", "-ios-aarch64.zip")) for name in uploads):
+        notes += ("\n\nApple builds only. Compilation and package checks passed. Game execution and audio "
+                  "were not tested. iOS ZIPs require assembly and signing. Other platforms remain on their earlier tags.")
     pages = json.loads(gh("api", "--paginate", "--slurp", f"{base}/releases?per_page=100"))
     existing = [row for page in pages for row in page if row["tag_name"] == tag]
     require(len(existing) <= 1 and all(r["draft"] and r["target_commitish"] == commit for r in existing),
