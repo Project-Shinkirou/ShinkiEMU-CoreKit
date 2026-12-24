@@ -1,0 +1,41 @@
+{
+  "base": "35f7db403eb294afccc65f199e60c99a5656f984",
+  "manager_corekit_pin": "e1de471b7ae6c54a6c1e7fe1b9f1f27cec92d922",
+  "mahoyo": "7d7ec7c0f11e0f2f6a7c6244778379d753c7c2a9",
+  "scope": "SDK fixture only, no game session",
+  "encoded_bytes": 391673487,
+  "video_frame": {
+    "width": 1920,
+    "height": 1080,
+    "pts_us": 9999999,
+    "duration_us": 33333,
+    "generation": 2
+  },
+  "audio_device": "nullaudiodevice",
+  "runs": {
+    "Windows ANGLE D3D11 GLES 3.0": {
+      "presented_samples": 12,
+      "acquired_frames": 40,
+      "hashes": [
+        "sha256:cd721fb993a3449296021fe8f692910d81493f69006a05324a625fcba039b663",
+        "sha256:f842fe77a2332dd2cc730a6fd53def6e2e31454be17af28ea6af2e1c32b13a90"
+      ]
+    },
+    "Linux WSL Mesa llvmpipe GLES 3.2": {
+      "presented_samples": 12,
+      "acquired_frames": 43,
+      "hashes": [
+        "sha256:cd721fb993a3449296021fe8f692910d81493f69006a05324a625fcba039b663",
+        "sha256:f842fe77a2332dd2cc730a6fd53def6e2e31454be17af28ea6af2e1c32b13a90"
+      ]
+    }
+  },
+  "android": {
+    "compiled": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "java": "JDK 17 android-36 with original SceneRenderer",
+    "device": "untested, no authorized device"
+  }
+}

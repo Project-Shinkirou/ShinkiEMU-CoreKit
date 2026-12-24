@@ -16,7 +16,11 @@ pub use mpeg::MpegProgramStreamDecoder;
 mod pcm;
 mod platform;
 mod program_stream;
+mod range;
 mod theora;
+mod view;
+pub use range::stage_movie_range;
+pub use view::BgraView;
 pub use pcm::{PcmMixResult, PcmQueue};
 use std::sync::{
     Arc,

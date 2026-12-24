@@ -92,3 +92,7 @@ required-features = ["subtitle"]
 [[example]]
 name = "shared_core"
 required-features = ["runtime", "resources", "image", "gpu-render"]
+
+[[example]]
+name = "video_range"
+required-features = ["video"]

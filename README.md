@@ -1,6 +1,6 @@
 # ShinkiEMU CoreKit
 
-[新核心共享运行时接入指南](docs/shared-runtime.zh-CN.md) · [Runnable Rust example](Source/SDK/shinki-emu-sdk/examples/shared_core.rs)
+[GLES、视频纹理与 Android 前端](Source/SDK/gles/README.md) · [新核心共享运行时接入指南](docs/shared-runtime.zh-CN.md) · [Runnable Rust example](Source/SDK/shinki-emu-sdk/examples/shared_core.rs)
 
 This experimental branch targets [CoreKit v4](ABI-v4.md). Older examples below describe the released v3 baseline.
 
