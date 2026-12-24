@@ -62,6 +62,7 @@ typedef struct {
     size_t read;
     size_t count;
     bool cancelled;
+    bool discarding;
     int failure;
 } ShinkiAudioStream;
 
@@ -72,7 +73,7 @@ static void fail(ShinkiAudioStream *stream, int error) {
 }
 
 static int status(const ShinkiAudioStream *stream) {
-    return stream->failure ? stream->failure : stream->cancelled ? AUDIO_CANCELLED : 0;
+    return stream->failure ? stream->failure : (stream->cancelled || stream->discarding) ? AUDIO_CANCELLED : 0;
 }
 
 static int32_t on_error(OH_AudioRenderer *renderer, void *user_data, OH_AudioStream_Result error) {
@@ -369,6 +370,32 @@ int shinki_ohos_audio_drain(ShinkiAudioStream *stream) {
         if (waited && waited != ETIMEDOUT) fail(stream, AUDIO_INTERNAL);
     }
     int result = status(stream);
+    pthread_mutex_unlock(&stream->mutex);
+    return result;
+}
+
+// Phase one prevents new writes and wakes blocked writes and drains.
+// The owner waits for the single producer to return before phase two.
+void shinki_ohos_audio_interrupt(ShinkiAudioStream *stream) {
+    pthread_mutex_lock(&stream->mutex);
+    stream->discarding = true;
+    pthread_cond_broadcast(&stream->changed);
+    pthread_mutex_unlock(&stream->mutex);
+}
+
+int shinki_ohos_audio_discard(ShinkiAudioStream *stream) {
+    pthread_mutex_lock(&stream->mutex);
+    stream->discarding = false;
+    int result = status(stream);
+    if (!result) {
+        stream->count = stream->read = 0;
+        if (stream->clock) {
+            // Keep the absolute device position and submitted cursor. Retire
+            // unpresented spans so delayed timestamps cannot advance new PCM.
+            stream->clock->count = stream->clock->head = 0;
+            stream->clock->progress = (AudioProgress){0};
+        }
+    }
     pthread_mutex_unlock(&stream->mutex);
     return result;
 }

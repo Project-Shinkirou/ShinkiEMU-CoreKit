@@ -66,6 +66,8 @@ Pass the exact UTF-8 name and independent version. Unsupported extensions return
 
 Select at least one usable output. A game that requires capture needs a readable frame path. A cooperative core must not also run an autonomous clock. The SDK maintains the service list only for open. Copy individual tables before returning. Context pointers are scoped to the session.
 
+See [session audio](host-audio.md) for the optional `shinki.emu.audio_output.control` v2 service, discard semantics and V1 fallback.
+
 Host services include `shinki.emu.async_text`, `shinki.emu.directories`, `shinki.emu.audio_output`, `shinki.emu.gpu_scene` and `shinki.emu.asset_upscale`. Resource upscaling is negotiated independently from the scene table. It uses the same scene target and context. When the host declines a registration the core must upload the original texture. Keep the original crop and input coordinates. See `gpu_scene::register_scaled_assets` for cropped sprites.
 
 ## Bidirectional callbacks

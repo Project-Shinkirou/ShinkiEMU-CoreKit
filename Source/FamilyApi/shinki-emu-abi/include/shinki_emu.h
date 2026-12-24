@@ -17,6 +17,8 @@
 
 #define ShinkiEmuAUDIO_OUTPUT_VERSION 1
 
+#define ShinkiEmuAUDIO_OUTPUT_CONTROL_VERSION 2
+
 #define ShinkiEmuCALLBACK_CALL 1
 
 #define ShinkiEmuCALLBACK_RETURN 2
@@ -1023,6 +1025,31 @@ typedef struct ShinkiEmuAudioOutputV1 {
   ShinkiEmuStatus (*progress)(void*, struct ShinkiEmuAudioProgressV1*);
   void (*cancel)(void*);
 } ShinkiEmuAudioOutputV1;
+
+/**
+ * Cumulative, coherent session counters in 48 kHz source frames.
+ * Pending = accepted - played - discarded. A discard retires all frames
+ * not reported played, including any unavoidable device latency.
+ */
+typedef struct ShinkiEmuAudioProgressV2 {
+  uint64_t accepted_frames;
+  uint64_t played_frames;
+  uint64_t discarded_frames;
+  uint64_t generation;
+} ShinkiEmuAudioProgressV2;
+
+/**
+ * Additional controls for AudioOutputV1. Same lifetime, separate control key.
+ * May interrupt write/flush from another thread (CANCELLED for that call).
+ * Stop scheduling old PCM before discard and resume only after OK.
+ * Terminal V1 cancel cannot be reversed. Device buffers may have a short tail.
+ */
+typedef struct ShinkiEmuAudioOutputV2 {
+  struct ShinkiEmuHeader header;
+  void *context;
+  ShinkiEmuStatus (*discard_pending)(void*);
+  ShinkiEmuStatus (*progress)(void*, struct ShinkiEmuAudioProgressV2*);
+} ShinkiEmuAudioOutputV2;
 
 /**
  * Optional v1 nonblocking replacement service, queried by TEXT_ASYNC_SERVICE.

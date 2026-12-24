@@ -266,7 +266,32 @@ static void clock_stall_surfaces_while_renderer_still_asks_for_pcm(void) {
     shinki_ohos_audio_close(stream);
 }
 
+static void discard_then_resume(bool drain) {
+    ShinkiAudioStream *stream = open_stream(500);
+    float pcm[QUEUE_FRAMES * 2] = {0.5f, 0.5f};
+    assert(shinki_ohos_audio_write(stream, pcm, QUEUE_FRAMES * 2) == 0);
+    int32_t out[4];
+    if (drain) render(stream, out, 2);
+    struct operation op = {.stream = stream, .drain = drain};
+    pthread_t worker = start_waiter(&op);
+    shinki_ohos_audio_interrupt(stream);
+    finish_waiter(&op, worker, AUDIO_CANCELLED);
+    assert(shinki_ohos_audio_discard(stream) == 0);
+    assert(played(stream, 0) == 0);
+    float next[] = {-0.5f, -0.5f};
+    assert(shinki_ohos_audio_write(stream, next, 2) == 0);
+    render(stream, out, 4);
+    assert(out[0] == -1073741824 && out[1] == out[0] && !out[2] && !out[3]);
+    atomic_store(&stream->renderer->position, drain ? 2 : 1);
+    assert(played(stream, 1) == 1);
+    shinki_ohos_audio_cancel(stream);
+    assert(shinki_ohos_audio_discard(stream) == AUDIO_CANCELLED);
+    shinki_ohos_audio_close(stream);
+}
+
 int main(void) {
+    discard_then_resume(false);
+    discard_then_resume(true);
     presentation_excludes_underrun_and_drain_waits_for_tail();
     signed_pcm_saturates_without_mutating_source_and_wraps();
     interrupt_wait(false, false);

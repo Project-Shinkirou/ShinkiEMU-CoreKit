@@ -21,6 +21,8 @@ unsafe extern "C" {
     fn shinki_ohos_audio_progress(stream: *mut AudioStream, progress: *mut NativeAudioProgress);
     fn shinki_ohos_audio_check(stream: *mut AudioStream) -> i32;
     fn shinki_ohos_audio_drain(stream: *mut AudioStream) -> i32;
+    fn shinki_ohos_audio_interrupt(stream: *mut AudioStream);
+    fn shinki_ohos_audio_discard(stream: *mut AudioStream) -> i32;
     fn shinki_ohos_audio_cancel(stream: *mut AudioStream);
     fn shinki_ohos_audio_close(stream: *mut AudioStream);
 }
@@ -73,6 +75,17 @@ impl OhosAudioOutput {
     pub fn drain(&self) -> SessionResult<Option<()>> {
         let stream = self.configured()?;
         stream_result(unsafe { shinki_ohos_audio_drain(stream.0) })
+    }
+
+    /// Interrupt pending writes and drains. Join the producer before finishing.
+    pub fn begin_discard(&self) -> SessionResult<()> {
+        unsafe { shinki_ohos_audio_interrupt(self.configured()?.0) };
+        Ok(())
+    }
+
+    /// Reset the software timeline and resume on the existing renderer.
+    pub fn finish_discard(&self) -> SessionResult<Option<()>> {
+        stream_result(unsafe { shinki_ohos_audio_discard(self.configured()?.0) })
     }
 
     fn configured(&self) -> SessionResult<&OhosAudioStream> {

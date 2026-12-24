@@ -139,6 +139,7 @@ impl PlaybackClock {
 
 pub struct NativeAudioOutput {
     pipeline: Pipeline,
+    endpoint: Option<Endpoint>,
     _stream: Option<cpal::Stream>,
     _null_device: Option<NullAudioDevice>,
 }
@@ -204,12 +205,12 @@ impl NativeAudioOutput {
             timeout,
         });
         let failed = Arc::new(OnceLock::new());
+        let endpoint = Arc::new(Mutex::new((consumer, clock.clone())));
         let callback = Callback {
-            consumer,
-            wake,
+            endpoint: endpoint.clone(),
+            wake: wake.clone(),
             failed: failed.clone(),
             stop_on_error,
-            clock: clock.clone(),
         };
         let stream = match format {
             cpal::SampleFormat::I8 => build::<i8>(&device, config, callback),
@@ -247,6 +248,10 @@ impl NativeAudioOutput {
                 converter,
                 clock,
             },
+            endpoint: Some(Endpoint {
+                current: endpoint,
+                wake,
+            }),
             _stream: Some(stream),
             _null_device: None,
         })
@@ -293,10 +298,24 @@ impl NativeAudioOutput {
                 converter,
                 clock,
             },
+            endpoint: None,
             _stream: None,
             _null_device: Some(device),
         })
     }
+    /// Replace all software buffers, including filter history and partial frames.
+    /// The CPAL stream remains open. Acquire a new progress_reader afterwards:
+    /// previously issued readers refer to the retired timeline.
+    pub fn discard_pending(&mut self) -> SessionResult<()> {
+        self.check()?;
+        let Some(endpoint) = &self.endpoint else {
+            // The automation endpoint owns its own simulated device clock.
+            *self = Self::open_null()?;
+            return Ok(());
+        };
+        self.pipeline.replace_queue(endpoint)
+    }
+
     /// Observes the device queue; call `check` separately for device failure.
     pub fn progress(&self) -> NativeAudioProgress {
         self.pipeline.clock.progress()
@@ -337,6 +356,40 @@ struct Pipeline {
     clock: Arc<PlaybackClock>,
 }
 impl Pipeline {
+    fn replace_queue(&mut self, endpoint: &Endpoint) -> SessionResult<()> {
+        let rate = self.clock.device_rate as u32;
+        let channels = self.clock.device_channels as u16;
+        let converter =
+            crate::NativeAudioConverter::new(SOURCE_RATE, SOURCE_CHANNELS, rate, channels)
+                .map_err(conversion_error)?;
+        let capacity = self
+            .blocks
+            .bounded
+            .as_ref()
+            .map_or(DEVICE_BLOCKS, |c| c.blocks as usize);
+        let (producer, consumer, telemetry) =
+            NativeAudioQueue::create(capacity, self.blocks.partial.len(), endpoint.wake.clone())
+                .map_err(|_| error("SHINKI_EMU_AUDIO_QUEUE", "cannot reset device queue"))?;
+        let clock = Arc::new(PlaybackClock::new(
+            AudioTelemetry::Device(telemetry),
+            rate,
+            channels,
+            converter.output_delay(),
+        ));
+        // Allocate and destroy off the callback thread, outside the critical section.
+        let retired = {
+            let mut slot = endpoint.current.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *slot, (consumer, clock.clone()))
+        };
+        drop(retired);
+        self.blocks.producer = Producer::Device(producer);
+        self.blocks.submitted = 0;
+        self.blocks.partial_len = 0;
+        self.converter = converter;
+        self.clock = clock;
+        Ok(())
+    }
+
     fn check(&self) -> SessionResult<()> {
         self.failed
             .get()
@@ -495,12 +548,18 @@ fn conversion_error(cause: String) -> SessionError {
         &cause,
     )
 }
+type ActiveQueue = Arc<Mutex<(NativeAudioConsumer, Arc<PlaybackClock>)>>;
+
+struct Endpoint {
+    current: ActiveQueue,
+    wake: AudioWakeRegistration,
+}
+
 struct Callback {
-    consumer: NativeAudioConsumer,
+    endpoint: ActiveQueue,
     wake: AudioWakeRegistration,
     failed: Arc<OnceLock<cpal::Error>>,
     stop_on_error: Option<Arc<AtomicBool>>,
-    clock: Arc<PlaybackClock>,
 }
 
 fn stream_error(cause: &cpal::Error) -> SessionError {
@@ -549,16 +608,21 @@ fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
     callback: Callback,
 ) -> Result<cpal::Stream, cpal::Error> {
     let Callback {
-        mut consumer,
+        endpoint,
         wake,
         failed,
         stop_on_error,
-        clock,
     } = callback;
     let error_wake = wake.clone();
     device.build_output_stream(
         config,
         move |output: &mut [T], info| {
+            // Never block the real-time thread during a timeline switch.
+            let Ok(mut active) = endpoint.try_lock() else {
+                output.fill(T::from_sample(0.0));
+                return;
+            };
+            let (consumer, clock) = &mut *active;
             // Record before filling so a concurrent progress query can only
             // under-report this callback's not yet audible samples.
             let time = info.timestamp();
@@ -580,6 +644,71 @@ fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_retires_inflight_queued_and_partial_samples() {
+        let wake = AudioWakeRegistration::default();
+        let (mut pipeline, mut consumer) = bounded_pipeline(&wake, Duration::from_secs(1), 4);
+        let stop = AtomicBool::new(false);
+        pipeline.write(vec![0.75; 20], &stop).unwrap().unwrap();
+        assert_eq!(consumer.pop_samples(&mut [0.0; 2]), 2);
+        let endpoint = Endpoint {
+            current: Arc::new(Mutex::new((consumer, pipeline.clock.clone()))),
+            wake,
+        };
+        pipeline.replace_queue(&endpoint).unwrap();
+        assert_eq!(pipeline.clock.accepted_frames(), 0);
+        pipeline.write(vec![-0.25; 8], &stop).unwrap().unwrap();
+        let mut pcm = [0.0; 8];
+        let mut slot = endpoint.current.lock().unwrap();
+        assert_eq!(slot.0.pop_samples(&mut pcm), 8);
+        assert_eq!(pcm, [-0.25; 8]);
+        assert_eq!(slot.0.pop_samples(&mut pcm), 0);
+    }
+
+    fn resampled_pipeline(wake: &AudioWakeRegistration) -> (Pipeline, NativeAudioConsumer) {
+        let (producer, consumer, telemetry) =
+            NativeAudioQueue::create(64, 1024, wake.clone()).unwrap();
+        let converter = crate::NativeAudioConverter::new(48_000, 2, 44_100, 2).unwrap();
+        let clock = Arc::new(PlaybackClock::new(
+            AudioTelemetry::Device(telemetry),
+            44_100,
+            2,
+            converter.output_delay(),
+        ));
+        let pipeline = Pipeline {
+            blocks: BlockWriter {
+                producer: Producer::Device(producer),
+                partial: vec![0.0; 1024],
+                partial_len: 0,
+                submitted: 0,
+                bounded: None,
+            },
+            failed: Arc::new(OnceLock::new()),
+            converter,
+            clock,
+        };
+        (pipeline, consumer)
+    }
+
+    #[test]
+    fn discard_resets_resampler_history_before_silence() {
+        let wake = AudioWakeRegistration::default();
+        let (mut pipeline, consumer) = resampled_pipeline(&wake);
+        let endpoint = Endpoint {
+            current: Arc::new(Mutex::new((consumer, pipeline.clock.clone()))),
+            wake,
+        };
+        let stop = AtomicBool::new(false);
+        pipeline.write(vec![0.8; 6002], &stop).unwrap().unwrap();
+        pipeline.replace_queue(&endpoint).unwrap();
+        pipeline.write(vec![0.0; 4096], &stop).unwrap().unwrap();
+        pipeline.flush(&stop).unwrap().unwrap();
+        let mut pcm = vec![1.0; 64 * 1024];
+        let count = endpoint.current.lock().unwrap().0.pop_samples(&mut pcm);
+        assert!(count >= 1024);
+        assert!(pcm[..count].iter().all(|sample| *sample == 0.0));
+    }
 
     fn bounded_pipeline(
         wake: &AudioWakeRegistration,
@@ -829,27 +958,8 @@ mod tests {
     fn flush_makes_every_accepted_frame_audible_through_resampler_and_carry() {
         // 44.1 kHz stereo device: the resampler and the partial block both
         // hold back the tail of the last write.
-        let (producer, mut consumer, telemetry) =
-            NativeAudioQueue::create(64, 1024, AudioWakeRegistration::default()).unwrap();
-        let converter = crate::NativeAudioConverter::new(48_000, 2, 44_100, 2).unwrap();
-        let clock = Arc::new(PlaybackClock::new(
-            AudioTelemetry::Device(telemetry),
-            44_100,
-            2,
-            converter.output_delay(),
-        ));
-        let mut pipeline = Pipeline {
-            blocks: BlockWriter {
-                producer: Producer::Device(producer),
-                partial: vec![0.0; 1024],
-                partial_len: 0,
-                submitted: 0,
-                bounded: None,
-            },
-            failed: Arc::new(OnceLock::new()),
-            converter,
-            clock: clock.clone(),
-        };
+        let (mut pipeline, mut consumer) = resampled_pipeline(&AudioWakeRegistration::default());
+        let clock = pipeline.clock.clone();
         let stop = AtomicBool::new(false);
         let mut drain = || while consumer.pop_samples(&mut [0.0; 1024]) > 0 {};
         clock.record_latency(Duration::ZERO, 512);
