@@ -9,9 +9,9 @@ pub use shinki_emu_formats::psp;
 mod audio;
 #[cfg(feature = "audio")]
 pub use audio::decode_audio;
-#[cfg(feature = "device-audio")]
+#[cfg(feature = "audio-converter")]
 mod device_audio;
-#[cfg(feature = "device-audio")]
+#[cfg(feature = "audio-converter")]
 pub use device_audio::NativeAudioConverter;
 #[cfg(feature = "archive")]
 mod archive;
