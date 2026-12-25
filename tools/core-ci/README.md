@@ -177,3 +177,13 @@ the complete set to verified v2 receipts at the tagged commit. Libretro keeps it
 own plan. Set `archive-signed-input: true` for signed-host rows and download both
 artifact modes in the publisher. With `platform-setup: true`, fork OHOS builds
 receive the pinned SDK and supply engine-specific compiler flags in the producer.
+
+### Unreleased native adapters
+
+Set `candidate-only: true` for a read-only check before release attribution is
+allocated. Omit `version`, `attribution`, `upload`, `verify-product-runtime`
+and `archive-signed-input`. The same producer, locked Cargo build, dependency
+closure and license checks run. No package, receipt or artifact is generated or
+uploaded, including in private repositories. A candidate run cannot supply
+release inputs. Use the normal tagged workflow with reviewed identity and
+complete target verification for publication.

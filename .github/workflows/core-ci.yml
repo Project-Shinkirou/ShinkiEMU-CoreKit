@@ -3,6 +3,10 @@ name: Build and stage one ShinkiEMU core
 on:
   workflow_call:
     inputs:
+      candidate-only:
+        description: Build and resolve the closure without staging, archiving or uploading
+        type: boolean
+        default: false
       platform-setup:
         description: Prepare native Rust and platform tools on the matching hosted runner
         type: boolean
@@ -91,13 +95,18 @@ jobs:
       CORE_ABOUT_CONFIG: ${{ inputs.about-config }}
     steps:
       - name: Verify explicit build inputs
+        env:
+          CANDIDATE: ${{ inputs.candidate-only }}
+          PACKAGE_REQUEST: ${{ inputs.upload || inputs.archive-signed-input || inputs.verify-product-runtime }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$CORE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$COREKIT_REV" =~ ^[0-9a-f]{40}$ ]]
           [[ "$CORE_MODE" == standalone || "$CORE_MODE" == signed-input ]]
-          if [[ -n "$CORE_VERSION" ]]; then
+          if [[ "$CANDIDATE" == true ]]; then
+            [[ -z "$CORE_VERSION" && -z "$CORE_ATTRIBUTION" && "$PACKAGE_REQUEST" == false ]]
+          elif [[ -n "$CORE_VERSION" ]]; then
             [[ -z "$CORE_ATTRIBUTION" ]]
           else
             [[ -n "$CORE_ATTRIBUTION" ]]
@@ -204,6 +213,7 @@ jobs:
           cargo run --manifest-path ../corekit/Cargo.toml --locked -p shinki-emu-core-closure \
             --target host-tuple --target-dir "$RUNNER_TEMP/shinki-core-closure" -- "${args[@]}"
       - name: Stage the exact reported library and target closure
+        if: inputs.candidate-only != true
         shell: bash
         run: |
           set -euo pipefail
@@ -223,16 +233,17 @@ jobs:
             --cargo-messages core-build-input/cargo.jsonl --closure core-build-input/closure.json \
             --output core-artifact "${args[@]}"
       - name: Run additional producer checks before final verification
-        if: inputs.platform-setup && hashFiles('producer/.shinki/check-stage.py') != ''
+        if: inputs.candidate-only != true && (inputs.platform-setup && hashFiles('producer/.shinki/check-stage.py') != '')
         shell: bash
         run: python -B producer/.shinki/check-stage.py
       - name: Verify staged artifact bytes and file roster
+        if: inputs.candidate-only != true
         shell: bash
         run: |
           python -B corekit/tools/core-ci/verify_core_asset.py core-artifact \
             --target "$CORE_TARGET" --plugin-id "$CORE_PLUGIN" --mode "$CORE_MODE"
       - name: Verify first-party runtime and descriptor
-        if: inputs.verify-product-runtime
+        if: inputs.candidate-only != true && (inputs.verify-product-runtime)
         shell: bash
         env:
           SHINKI_EMU_PRODUCT_VERSION: ${{ inputs.version }}
@@ -241,7 +252,7 @@ jobs:
           python -B corekit/tools/core-ci/verify_product_runtime.py core-artifact --source producer \
             --target "$CORE_TARGET" --plugin-id "$CORE_PLUGIN" --mode "$CORE_MODE"
       - name: Archive verified assembly input
-        if: inputs.archive-signed-input
+        if: inputs.candidate-only != true && (inputs.archive-signed-input)
         shell: bash
         run: |
           set -euo pipefail
@@ -252,7 +263,7 @@ jobs:
             --plugin-id "$CORE_PLUGIN" --target "$CORE_TARGET" --producer "$CORE_PRODUCER" \
             --library-package "${CORE_LIBRARY_PACKAGE:-$CORE_PRODUCER}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event.repository.private == true || inputs.upload == true
+        if: inputs.candidate-only != true && (github.event.repository.private == true || inputs.upload == true)
         with:
           name: ${{ inputs.mode }}-${{ inputs.plugin-id }}-${{ inputs.target }}
           path: ${{ inputs.archive-signed-input && 'assembly-artifact/' || 'core-artifact/' }}
