@@ -1,6 +1,8 @@
 # Independent core build and staging contract
 
-This contract builds and packages one core from its own Git checkout. The reusable workflow has read-only repository permissions, disables credential persistence, and uploads CI artifacts only. It never checks out Manager or dispatches a release.
+This contract builds and packages one core from its own Git checkout. The reusable workflow has read-only repository permissions, disables credential persistence, and uploads CI artifacts only. It never dispatches a release. The opt-in OHOS setup fetches just the pinned Manager SDK installer.
+
+Set `platform-setup: true` for native hosted builds. Use Linux for Linux and Android (NDK 30.0.16248370, API 28), matching macOS hosts for Apple targets, and Windows for MSVC and OHOS. For OHOS, declare the workflow target and SONAME in `.shinki/core.toml`. Cargo receives target-specific linker flags. Preserve them when adding engine flags. The optional `.shinki/check-stage.py` runs from the workspace before mandatory verification. Set `verify-product-runtime: true` to validate product descriptors and manifests. Use `archive-signed-input: true` for signed-host release ZIPs and include both `signed-input` and `standalone` artifacts in the publication pattern.
 
 ## Producer and workflow inputs
 

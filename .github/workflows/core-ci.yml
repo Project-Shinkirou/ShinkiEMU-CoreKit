@@ -3,6 +3,14 @@ name: Build and stage one ShinkiEMU core
 on:
   workflow_call:
     inputs:
+      platform-setup:
+        description: Prepare native Rust and platform tools on the matching hosted runner
+        type: boolean
+        default: false
+      verify-product-runtime:
+        description: Compare the stage and native descriptor to a first-party runtime record
+        type: boolean
+        default: false
       archive-signed-input:
         description: Stage a release ZIP for a signed-host input
         type: boolean
@@ -109,6 +117,65 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5.6.0
         with:
           python-version: '3.11'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: inputs.platform-setup && runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: ilammy/setup-nasm@v1
+        if: inputs.platform-setup && runner.os == 'Windows'
+        with:
+          version: '3.02'
+      - uses: actions/checkout@v7
+        if: inputs.platform-setup && endsWith(inputs.target, '-linux-ohos')
+        with:
+          repository: Project-Shinkirou/ShinkiEMU
+          ref: 4fca23827d6671c144ec3029bc38f2e5774e50d8
+          path: manager-ci
+          sparse-checkout: .github/scripts/setup-ohos.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Set up the pinned HarmonyOS command-line SDK
+        if: inputs.platform-setup && endsWith(inputs.target, '-linux-ohos')
+        shell: pwsh
+        run: ./manager-ci/.github/scripts/setup-ohos.ps1
+      - name: Prepare native toolchain and target dependencies
+        if: inputs.platform-setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add "$CORE_TARGET" --toolchain stable
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test -d "${VCToolsRedistDir:?}/x64"
+            bin="$(cygpath -u "${VCToolsInstallDir:?}")/bin/Hostx64/x64"
+            test -x "$bin/link.exe"
+            startup="$(cygpath -u "$RUNNER_TEMP")/shinki-msvc.sh"
+            printf 'export PATH=%q:"$PATH"\n' "$bin" > "$startup"
+            echo "BASH_ENV=$startup" >> "$GITHUB_ENV"
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf clang libclang-dev autoconf automake libtool libtool-bin libltdl-dev autoconf-archive gperf bison flex python3-jinja2 python3-venv libasound2-dev libssl-dev libudev-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libvulkan-dev zip unzip
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            brew install autoconf automake libtool pkgconf nasm yasm
+            if [[ "$CORE_TARGET" == *-apple-ios* ]]; then
+              echo 'IPHONEOS_DEPLOYMENT_TARGET=16.0' >> "$GITHUB_ENV"
+            else
+              xcrun --sdk macosx --show-sdk-path
+              test "$(rustc +stable -vV | sed -n 's/^host: //p')" = "$CORE_TARGET"
+            fi
+          fi
+          if [[ "$CORE_TARGET" == *-linux-android ]]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            set +o pipefail
+            yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+            set -o pipefail
+            ndk=30.0.16248370
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 "ndk;$ndk"
+            python -B corekit/tools/core-ci/setup_native.py "$ANDROID_HOME/ndk/$ndk"
+          elif [[ "$CORE_TARGET" == *-linux-ohos ]]; then
+            python -B corekit/tools/core-ci/setup_native.py
+          fi
       - name: Prepare, test and build the target's core
         working-directory: producer
         shell: bash
@@ -155,10 +222,23 @@ jobs:
             --target "$CORE_TARGET" --mode "$CORE_MODE" \
             --cargo-messages core-build-input/cargo.jsonl --closure core-build-input/closure.json \
             --output core-artifact "${args[@]}"
+      - name: Run additional producer checks before final verification
+        if: inputs.platform-setup && hashFiles('producer/.shinki/check-stage.py') != ''
+        shell: bash
+        run: python -B producer/.shinki/check-stage.py
       - name: Verify staged artifact bytes and file roster
         shell: bash
         run: |
           python -B corekit/tools/core-ci/verify_core_asset.py core-artifact \
+            --target "$CORE_TARGET" --plugin-id "$CORE_PLUGIN" --mode "$CORE_MODE"
+      - name: Verify first-party runtime and descriptor
+        if: inputs.verify-product-runtime
+        shell: bash
+        env:
+          SHINKI_EMU_PRODUCT_VERSION: ${{ inputs.version }}
+          SHINKI_EMU_PRODUCT_SOURCE_COMMIT: ${{ inputs.source-commit || github.sha }}
+        run: |
+          python -B corekit/tools/core-ci/verify_product_runtime.py core-artifact --source producer \
             --target "$CORE_TARGET" --plugin-id "$CORE_PLUGIN" --mode "$CORE_MODE"
       - name: Archive verified assembly input
         if: inputs.archive-signed-input
