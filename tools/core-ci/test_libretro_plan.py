@@ -38,6 +38,15 @@ class LibretroRelease(unittest.TestCase):
             "commit", "-qm", "fixture")
         self.commit = git(self.root, "rev-parse", "HEAD")
 
+    def test_adapter_branch_migration(self):
+        self.assertEqual(BRANCH, "shinki")
+        for name in ("shinki", "shinki/release"):
+            attr = dict(self.attr, adapter_branch=name)
+            self.assertEqual(selected(self.plan, self.plugin, attr, "1.2.3-shinki-7"), attr)
+        for name in ("main", "Shinki", "shinki/test"):
+            with self.assertRaises(ValueError):
+                selected(self.plan, self.plugin, dict(self.attr, adapter_branch=name), "1.2.3-shinki-7")
+
     def test_coverage(self):
         platforms = PLATFORMS | SIGNED_RELEASE_PLATFORMS | WEB_TARGETS
         self.assertEqual(len(TARGETS), 10)

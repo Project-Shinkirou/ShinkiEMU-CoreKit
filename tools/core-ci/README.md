@@ -142,7 +142,7 @@ For local validation without publication, run `publish_core.py --help` for the t
 ### Unified libretro releases on Forgejo
 
 Use the private Forgejo producer's manual platforms.yml workflow. Each run pins
-a public GitHub producer commit on shinki/release, a CoreKit commit, and a
+a public GitHub producer commit on `shinki` (historical pins retain `shinki/release`), a CoreKit commit, and a
 candidate tag. A dispatch builds all ten ZIPs without publishing. The jobs use
 the existing Forgejo Linux, Android, OpenHarmony, Windows, macOS and iOS runners.
 They need read-only source access. No GitHub release credentials are passed to

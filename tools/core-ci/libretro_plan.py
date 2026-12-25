@@ -6,7 +6,8 @@ from pathlib import Path
 from stage_core import decode_json, tracked_bytes, require
 
 WEB = "wasm32-unknown-emscripten"
-BRANCH = "shinki/release"
+BRANCH = "shinki"
+LEGACY_BRANCH = "shinki/release"
 TARGETS = {
     "x86_64-pc-windows-msvc": "windows-latest",
     "x86_64-unknown-linux-gnu": "ubuntu-latest",
@@ -22,7 +23,7 @@ TARGETS = {
 
 
 def selected(plan, plugin, attribution, tag):
-    require(plan["plugin_id"] == plugin and attribution["adapter_branch"] == BRANCH,
+    require(plan["plugin_id"] == plugin and attribution["adapter_branch"] in (BRANCH, LEGACY_BRANCH),
             "wrong libretro producer or release branch")
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", plan["version"]), "invalid upstream version")
     require(len(plan["targets"]) == len(TARGETS) and set(plan["targets"]) == set(TARGETS),
