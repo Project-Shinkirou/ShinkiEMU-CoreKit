@@ -111,6 +111,11 @@ def validate(args):
         require(checked["release_sequence"] == fork["release_sequence"]
                 and targets == set(plan["targets"]) and expected_schema == SCHEMA_V2,
                 "all declared libretro targets must match this release tag")
+    elif fork and (source / ".shinki/native-release.json").exists():
+        from native_release_plan import checked_targets
+        require(expected_schema == SCHEMA_V2 and
+                targets == checked_targets(source, commit, args.plugin_id, fork["release_sequence"], tag),
+                "native release must contain every reviewed target")
     elif fork and targets & SIGNED_RELEASE_PLATFORMS.keys():
         plan = decode_json(tracked_bytes(source, source / ".shinki/libretro-apple.json", commit))
         require(plan["plugin_id"] == args.plugin_id and plan["tag"] == tag

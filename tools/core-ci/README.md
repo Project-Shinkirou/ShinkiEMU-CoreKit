@@ -166,3 +166,14 @@ After release approval, create the immutable tag at that same commit and use
 the authenticated maintainer gh environment for --publish. Catalog, Web
 profile and portal review remain separate. Never substitute a local build for
 a missing runner artifact.
+
+### Reviewed native fork bundles
+
+A non-libretro fork publishing a native matrix with signed-host inputs tracks
+`.shinki/native-release.json` containing exactly `plugin_id`, `tag` and `targets`.
+The list includes all standalone and signed-host Rust triples for that release.
+The tag must match the reviewed attribution sequence. The publisher compares
+the complete set to verified v2 receipts at the tagged commit. Libretro keeps its
+own plan. Set `archive-signed-input: true` for signed-host rows and download both
+artifact modes in the publisher. With `platform-setup: true`, fork OHOS builds
+receive the pinned SDK and supply engine-specific compiler flags in the producer.

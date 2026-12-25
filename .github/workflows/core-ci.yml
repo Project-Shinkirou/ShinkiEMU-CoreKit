@@ -173,7 +173,7 @@ jobs:
             ndk=30.0.16248370
             "$sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 "ndk;$ndk"
             python -B corekit/tools/core-ci/setup_native.py "$ANDROID_HOME/ndk/$ndk"
-          elif [[ "$CORE_TARGET" == *-linux-ohos ]]; then
+          elif [[ "$CORE_TARGET" == *-linux-ohos && -n "$CORE_VERSION" ]]; then
             python -B corekit/tools/core-ci/setup_native.py
           fi
       - name: Prepare, test and build the target's core
