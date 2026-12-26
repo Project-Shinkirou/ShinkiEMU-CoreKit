@@ -35,6 +35,17 @@ class BranchPolicy(TestCase):
 import unittest
 
 class ProducerNames(unittest.TestCase):
+    def test_system35_legacy_identity_is_exclusive(self):
+        from stage_core import fork_owner
+        base = "https://github.com/Project-Shinkirou/"
+        owner, plugin = base + "xsystem35-sdl2", "shinki-emu-xsystem35"
+        fork_owner(owner, plugin)
+        for repo, name in [(base + plugin, plugin), (base + "Another", plugin),
+                           ("https://github.com/kichikuou/xsystem35-sdl2", plugin),
+                           (owner, "xsystem35-sdl2"), (owner, "shinki.emu.xsystem35")]:
+            with self.subTest(repo=repo, name=name), self.assertRaises(ValueError):
+                fork_owner(repo, name)
+
     def test_yuri_owner_is_exact(self):
         from stage_core import fork_owner
         base = "https://github.com/Project-Shinkirou/"

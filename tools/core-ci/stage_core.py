@@ -238,6 +238,10 @@ def fork_owner(repo, plugin_id):
         return
     _, name = repo_parts(repo)
     # Legacy package IDs survive repository migrations. Never normalize arbitrary owners.
+    if name == "xsystem35-sdl2" or plugin_id == "shinki-emu-xsystem35":
+        require(repo == "https://github.com/Project-Shinkirou/xsystem35-sdl2"
+                and plugin_id == "shinki-emu-xsystem35", "unexpected System 3.5 owner or plugin")
+        return
     expected = {"shinki-leaf": "whitealbum2-Android", "OnscripterYuri": "onscripter-yuri"}.get(name, name)
     if plugin_id == "onscripter-yuri":
         require(repo == "https://github.com/Project-Shinkirou/OnscripterYuri", "unexpected ONScripter owner")
