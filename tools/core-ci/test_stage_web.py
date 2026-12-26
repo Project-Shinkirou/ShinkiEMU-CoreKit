@@ -44,14 +44,17 @@ class TestBrowserReceipt(unittest.TestCase):
                 ]
             (config / "runtime.json").write_bytes(json_bytes(runtime))
             (config / "core.toml").write_text(f'repo = "{repo}"\nplugin_id = "{plugin}"\n')
-            (config / "web-target.json").write_bytes(json_bytes(dict(target=target, descriptor="web.json")))
+            web = config / "web" if multi else source
+            web.mkdir(exist_ok=True)
+            descriptor = (web / "web.json").relative_to(source).as_posix()
+            (config / "web-target.json").write_bytes(json_bytes(dict(target=target, descriptor=descriptor)))
             spec = dict(plugin_id=plugin, version="0.1.0-web.1", family_id="fixture",
                         target=target, abi_layout="53484b4900040002")
             if multi:
                 del spec["family_id"]
                 spec["implementations"] = runtime["implementations"]
-            (source / "web.json").write_bytes(json_bytes(spec))
-            (source / "adapter.js").write_bytes(b"adapter")
+            (web / "web.json").write_bytes(json_bytes(spec))
+            (web / "adapter.js").write_bytes(b"adapter")
             git("add", ".")
             git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
             commit = git("rev-parse", "HEAD")
@@ -67,7 +70,7 @@ class TestBrowserReceipt(unittest.TestCase):
                 (root / key).parent.mkdir(exist_ok=True)
                 (root / key).write_bytes(value)
             origin = dict(repo=repo, commit=commit, target=windows, manifest_sha256=sha(raw))
-            write_release_zip(root, native, manifest, raw, origin, source / "web.json", source / "adapter.js")
+            write_release_zip(root, native, manifest, raw, origin, web / "web.json", web / "adapter.js")
             del payload["fixture.dll"]
             payload.update({"web.json": json_bytes(spec), "adapter.js": b"adapter", "bindings.js": b"glue",
                             "shinki_emu_core.wasm": bytes.fromhex("0061736d01000000")})

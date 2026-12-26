@@ -18,7 +18,12 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
     checked_source(source, repo, commit)
     plan = decode_json(tracked_bytes(source, source / ".shinki/web-target.json", commit))
     require(target in WEB_TARGETS and plan["target"] == target, "undeclared browser target")
-    descriptor = source / portable(plan["descriptor"])
+    # The tracked producer descriptor lives outside the package. Only its basename
+    # is shipped, under the fixed web.json entry.
+    if plan["descriptor"] == ".shinki/web/web.json":
+        descriptor = source / ".shinki/web/web.json"
+    else:
+        descriptor = source / portable(plan["descriptor"])
     spec = decode_json(tracked_bytes(source, descriptor, commit))
     require(spec["target"] == target and spec["plugin_id"] == plugin and
             spec["abi_layout"] == "53484b4900040002", "wrong Web identity")
