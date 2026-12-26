@@ -4,6 +4,8 @@
 #include <string>
 struct RetroGame {
   std::string content, system, save;
+  // Host-provided app data root copied before resolve(opening=true).
+  std::string data_directory;
 };
 struct RetroProducer {
   const char *family, *plugin, *name, *system, *format;

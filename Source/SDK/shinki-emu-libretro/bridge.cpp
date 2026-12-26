@@ -381,6 +381,7 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
 #ifdef SHINKI_RETRO_HOST_AUDIO
   const ShinkiEmuAudioOutputV1 *sink = nullptr;
 #endif
+  const ShinkiEmuHostDirectoriesV1 *directories = nullptr;
   bool known = false;
   for (size_t i = 0; i < r->service_count; ++i) {
     const auto &e = r->services[i];
@@ -396,6 +397,15 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
         return ShinkiEmuINVALID_ARGUMENT;
     }
 #endif
+    if (str(e.name) == "shinki.emu.directories" && e.version == 1) {
+      if (directories || !e.table || e.size < sizeof(*directories) ||
+          reinterpret_cast<uintptr_t>(e.table) % alignof(ShinkiEmuHostDirectoriesV1))
+        return ShinkiEmuINVALID_ARGUMENT;
+      directories = static_cast<const ShinkiEmuHostDirectoriesV1 *>(e.table);
+      const auto &data = directories->data_directory;
+      if (data.len && (!data.data || data.len > PTRDIFF_MAX || memchr(data.data, 0, data.len)))
+        return ShinkiEmuINVALID_ARGUMENT;
+    }
     if (str(e.name) != "shinki.emu.caption") continue;
     known = true;
     if (e.version != 1 && e.version != 2) continue;
@@ -420,6 +430,7 @@ int openGame(const ShinkiEmuOpenRequest *r, ShinkiEmuOpenResult *out, E *) {
   bool init = false, loaded = false;
   try {
     s->epoch = r->session_epoch;
+    if (directories) s->game.data_directory = str(directories->data_directory);
     if (!producer.resolve(str(r->game_path), &s->game, true) ||
         retro_api_version() != 1)
       throw 1;
