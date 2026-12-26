@@ -21,6 +21,20 @@ static const ShinkiEmuCooperativePumpV1 *pump;
 static ShinkiEmuOpenResult result;
 static ShinkiEmuFrameSurface frame;
 static ShinkiEmuError error;
+static int problem;
+// Each browser Worker hosts one core instance until finish().
+static const ShinkiEmuModuleOwnerApi *ownerApi;
+static ShinkiEmuModuleOwner owner;
+static void destroyOwner() {
+  if (!owner) return;
+  ShinkiEmuError failure{};
+  const auto status = ownerApi->destroy(owner, &failure);
+  owner = nullptr;
+  if (!problem && status) {
+    problem = status;
+    error = failure;
+  }
+}
 #ifdef SHINKI_BROWSER_THREADED
 static void caption(const uint8_t *p, int n, int draft) {
   MAIN_THREAD_EM_ASM({ Module.onCaption(UTF8ToString($0, $1), $2); }, p,n,draft);
@@ -141,7 +155,6 @@ static void invalidate(void *,uint64_t s,uint64_t e) {
 static const ShinkiEmuAsyncTextServiceV1 service{
     1,sizeof(ShinkiEmuAsyncTextServiceV1),nullptr,submit,poll,release,release,invalidate};
 }
-static int problem;
 static const ShinkiEmuCallbackV1 *callbacks;
 EM_JS(void, bindCallback, (unsigned index, const uint8_t *name, unsigned len), {
   Module.methods.set(UTF8ToString(name,len),index);
@@ -339,6 +352,18 @@ EMSCRIPTEN_KEEPALIVE int start() {
   }
   closing = false;
   ShinkiEmuOpenResult opened{};
+  if (auto rc = lookup("shinki.module_owner", ownerApi)) return problem = rc;
+  if (ownerApi) {
+    if (!ownerApi->create || !ownerApi->destroy)
+      return problem = ShinkiEmuINVALID_ARGUMENT;
+    problem = ownerApi->create(&owner, &error);
+    if (problem || !owner) {
+      if (!problem) problem = ShinkiEmuINVALID_ARGUMENT;
+      destroyOwner();
+      return problem;
+    }
+    req.module_owner = owner;
+  }
 #ifdef SHINKI_BROWSER_THREADED
   const ShinkiEmuHostDirectoriesV1 directories{bytes("/tmp"), bytes("/game")};
   entries.push_back({bytes("shinki.emu.directories"), 1, sizeof(directories), &directories});
@@ -347,11 +372,18 @@ EMSCRIPTEN_KEEPALIVE int start() {
   req.services = entries.data();
   req.service_count = entries.size();
   problem = api->open(&req, &opened, &error);
+  if (problem || !opened.session) {
+    if (!problem) problem = ShinkiEmuINVALID_ARGUMENT;
+    if (opened.session) {
+      ShinkiEmuError ignored{};
+      api->close(opened.session, &ignored);
+    }
+    destroyOwner();
+  }
 #ifdef SHINKI_BROWSER_THREADED
   if (problem || !opened.session) emscripten_runtime_keepalive_pop();
 #endif
   if (problem) return problem;
-  if (!opened.session) return problem = ShinkiEmuINVALID_ARGUMENT;
   result = opened;
   return ShinkiEmuOK;
 }
@@ -456,6 +488,7 @@ EMSCRIPTEN_KEEPALIVE void finish() {
   frame = {};
   closing = true;
   problem = result.session ? api->close(result.session, &error) : 0;
+  destroyOwner();
 #ifdef SHINKI_BROWSER_THREADED
   if (result.session) emscripten_runtime_keepalive_pop();
 #endif

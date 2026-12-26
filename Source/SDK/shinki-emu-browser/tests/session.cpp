@@ -6,6 +6,21 @@ static_assert(ShinkiEmuCORE_LAYOUT == 0x53484b4900040002ULL);
 static ShinkiEmuCoreApi core{};
 static int opens, closes, releases, inputs, lookups;
 static bool initialized;
+static bool withOwner, failCreate, failOpen, failDestroy, ownerAlive;
+static int destroyed;
+static ShinkiEmuModuleOwnerApi ownerTable{{sizeof(ownerTable), 1},
+    [](void **out, ShinkiEmuError *) {
+      assert(!ownerAlive);
+      ownerAlive = true;
+      *out = &ownerAlive;
+      return failCreate ? 6 : 0;
+    },
+    [](void *value, ShinkiEmuError *) {
+      assert(value == &ownerAlive && ownerAlive && opens == closes);
+      ownerAlive = false;
+      ++destroyed;
+      return failDestroy ? 6 : 0;
+    }};
 static ShinkiEmuDiagnosticsSinkV1 diagnostics{{sizeof(diagnostics), 1},
     [](const ShinkiEmuDiagnostics *log, ShinkiEmuError *) {
       assert(log && log->emit && log->flush);
@@ -59,12 +74,15 @@ int main() {
     *out = nullptr;
     if (name == "shinki.emu.cooperative_pump") *out = &clockTable;
     if (name == "shinki.emu.diagnostics") *out = &diagnostics;
+    if (withOwner && name == "shinki.module_owner") *out = &ownerTable;
     if (name == "shinki.emu.cpu_frame") *out = &cpu;
     if (withPause && name == "shinki.emu.session_pause") *out = &pauseTable;
     return *out ? 0 : 1;
   };
   core.open = [](const ShinkiEmuOpenRequest *req, ShinkiEmuOpenResult *out, ShinkiEmuError *) {
     assert(req->header.version == 4 && req->session_epoch);
+    assert(req->module_owner == (withOwner ? &ownerAlive : nullptr));
+    if (failOpen) return 3;
     ++opens;
     out->session = &core;
     return 0;
@@ -109,4 +127,24 @@ int main() {
   assert(start() == 0 && setPaused(1) == ShinkiEmuUNSUPPORTED);
   finish();
   assert(closes == 2 && releases == 2);
+  withOwner = true;
+  ownerTable.header.size--;
+  assert(start() != 0 && !ownerAlive && destroyed == 0);
+  ownerTable.header.size++;
+  failCreate = true;
+  assert(start() == 6 && !ownerAlive && destroyed == 1);
+  failCreate = false;
+  failOpen = true;
+  failDestroy = true;
+  assert(start() == 3 && !ownerAlive && destroyed == 2);
+  failOpen = false;
+  assert(start() == 0 && ownerAlive);
+  finish();
+  assert(statusCode() == 6 && !ownerAlive && destroyed == 3);
+  finish();
+  assert(destroyed == 3);
+  failDestroy = false;
+  assert(start() == 0 && ownerAlive);
+  finish();
+  assert(statusCode() == 0 && destroyed == 4 && closes == 4);
 }
