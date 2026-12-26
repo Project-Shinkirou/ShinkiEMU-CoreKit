@@ -620,6 +620,22 @@ fn services_are_bounded_and_versioned() {
 }
 
 #[test]
+fn caption_output_does_not_imply_text_replacement_or_a_service_version() {
+    let d = Descriptor {
+        behavior: Some(behaviors!(CAP_CPU_SURFACE => 1, CAP_CAPTION_OUTPUT => 1)),
+        render: RenderExtentSupport::default(),
+        ..descriptor()
+    };
+    unsafe {
+        d.validate().unwrap();
+        assert_eq!(d.supports(CAP_CAPTION_OUTPUT, 1), Ok(true));
+        assert_eq!(d.supports(CAP_CAPTION_OUTPUT, 2), Err(INCOMPATIBLE));
+        assert_eq!(d.supports(CAP_TEXT_HOOK, 1), Ok(false));
+        assert_eq!(d.supports(CAPTION_SERVICE, 1), Ok(false));
+    }
+}
+
+#[test]
 fn behavior_status_and_direction() {
     let d = descriptor();
     unsafe {

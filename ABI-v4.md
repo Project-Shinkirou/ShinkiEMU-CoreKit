@@ -2,6 +2,20 @@
 
 The native entry point is `shinki_emu_query(4, &api)`. Use the generated [C header](Source/FamilyApi/shinki-emu-abi/include/shinki_emu.h). Check status, non-null and alignment, header size, ABI version and `ShinkiEmuCORE_LAYOUT` before using any callbacks. A mismatch is fatal to that load. ABI v3 and pre-layout v4 modules are unsupported.
 
+## Output behaviors
+
+Use these optional version 1 names in `Descriptor.behavior` to report the paths
+implemented by each logical core on the current target. The service offered by
+a host, its wire version, and user settings do not declare core behavior.
+
+- `shinki.emu.caption_output` publishes external captions via the
+  `shinki.emu.caption` service. It can coexist with in-game text replacement
+  (`shinki.emu.text_hook`) or work independently, with the original text intact.
+- `shinki.emu.gpu_scene` submits scene commands to the host renderer.
+  Direct surface presentation and CPU frames have their own declarations.
+- `shinki.emu.asset_upscale` registers individual assets for host scaling.
+  A larger render extent or a final-frame filter alone does not qualify.
+
 ## Discovery and sessions
 
 The resident table provides discovery through `describe` and `extension`. Session operations are `open`, `input`, `state`, `cancel`, `close`. The host serializes ordinary session calls. Cancellation may run concurrently. Open failures release their resources. Close consumes a live handle exactly once, after the host has stopped new work. Never release a module while its frame leases are live.

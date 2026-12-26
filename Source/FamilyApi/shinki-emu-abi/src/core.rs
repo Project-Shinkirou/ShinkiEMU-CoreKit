@@ -5,6 +5,9 @@ use crate::{
 use std::ffi::c_void;
 
 pub const CAP_CPU_SURFACE: &[u8] = b"shinki.emu.cpu_surface";
+/// Behavior v1: the core can publish external captions. This is distinct from
+/// negotiating the host caption service or requesting in-game text replacement.
+pub const CAP_CAPTION_OUTPUT: &[u8] = b"shinki.emu.caption_output";
 pub const CAP_TEXT_HOOK: &[u8] = b"shinki.emu.text_hook";
 pub const CAP_LIVE_CONFIGURATION: &[u8] = b"shinki.emu.live_configuration";
 pub const CAP_RENDER_EXTENT: &[u8] = b"shinki.emu.render_extent";

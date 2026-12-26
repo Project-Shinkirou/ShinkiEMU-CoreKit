@@ -313,6 +313,16 @@ void tick(Session *s) {
   s->samples.clear();
 #endif
 }
+ShinkiEmuStatus behavior(B name, uint32_t version) {
+  const auto status = shinki_cpu_behavior(name, version);
+  if (status != ShinkiEmuUNSUPPORTED || !producer.offers_captions())
+    return status;
+  static const char key[] = "shinki.emu.caption_output";
+  if (name.len != sizeof(key) - 1 || memcmp(name.data, key, sizeof(key) - 1))
+    return ShinkiEmuUNSUPPORTED;
+  return version == 1 ? ShinkiEmuOK : ShinkiEmuINCOMPATIBLE;
+}
+
 int describe(ShinkiEmuDescriptor *d, E *) {
   if (!d)
     return 2;
@@ -321,7 +331,7 @@ int describe(ShinkiEmuDescriptor *d, E *) {
         lit(producer.family),
         lit(producer.plugin),
         lit(producer.version),
-        shinki_cpu_behavior,
+        behavior,
         &format,
         1,
         nullptr,

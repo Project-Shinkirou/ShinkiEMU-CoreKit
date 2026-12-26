@@ -15,6 +15,12 @@ int main(int argc, char **argv) {
   const ShinkiEmuCoreApi *api = nullptr;
   assert(query && query(3, &api) && !api);
   assert(!query(4, &api) && api->layout == ShinkiEmuCORE_LAYOUT);
+  ShinkiEmuDescriptor descriptor{};
+  assert(!api->describe(&descriptor, nullptr));
+  const char output[] = "shinki.emu.caption_output";
+  ShinkiEmuBytes captions{(const uint8_t *)output, sizeof(output) - 1};
+  // The fixture has no capture callbacks even when the host offers captions.
+  assert(descriptor.behavior(captions, 1) == ShinkiEmuUNSUPPORTED);
   const char key[] = "shinki.emu.audio_output";
   ShinkiEmuBytes name{(const uint8_t *)key, sizeof(key)-1};
   const void *marker = nullptr;

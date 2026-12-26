@@ -8,8 +8,11 @@ struct RetroGame {
 struct RetroProducer {
   const char *family, *plugin, *name, *system, *format;
   bool (*resolve)(const std::string &, RetroGame *, bool);
+  // A producer opts into caption output by supplying a text hook and/or
+  // flushing a caption snapshot via shinki_retro_redraw after each tick.
   void (*hook)(void (*)(const char *));
   void (*flush)();
+  constexpr bool offers_captions() const { return hook || flush; }
   const char *version = "0.1.0";
   // Terminated by a null key. Overrides are installed before option negotiation.
   const retro_variable *defaults = nullptr;

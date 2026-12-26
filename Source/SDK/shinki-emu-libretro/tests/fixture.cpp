@@ -2,6 +2,18 @@
 const RetroProducer producer{"test", "test", "Test", "Test", "test",
   [](const std::string &, RetroGame *, bool) { return true; }, nullptr, nullptr};
 
+// Cover text hooks, snapshot-only adapters and cores without either source.
+constexpr bool has_captions(bool hook, bool flush) {
+  RetroProducer p{};
+  if (hook) p.hook = [](void (*)(const char *)) {};
+  if (flush) p.flush = [] {};
+  return p.offers_captions();
+}
+static_assert(!has_captions(false, false));
+static_assert(has_captions(false, true));
+static_assert(has_captions(true, false));
+static_assert(has_captions(true, true));
+
 static retro_audio_sample_batch_t emit;
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t fn) { emit = fn; }
 void retro_set_environment(retro_environment_t) {}
