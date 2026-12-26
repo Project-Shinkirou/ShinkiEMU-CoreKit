@@ -484,7 +484,11 @@ pub fn configure_cmake(
     if targets.is_empty() {
         bail!("CMake requires a real native target");
     }
+    let toolchain_key = format!("CMAKE_TOOLCHAIN_FILE_{}", target.replace('-', "_"));
+    println!("cargo:rerun-if-env-changed={toolchain_key}");
+    let target_toolchain = env::var_os(&toolchain_key);
     if host != target
+        && target_toolchain.is_none()
         && env::var_os("CMAKE_TOOLCHAIN_FILE").is_none()
         && !definitions.iter().any(|(k, _)| k == "CMAKE_TOOLCHAIN_FILE")
     {
@@ -494,6 +498,12 @@ pub fn configure_cmake(
     let work_root = work_root()?;
     let mut configure = Command::new(&cmake);
     configure_native_environment(&work_root, &mut configure)?;
+    if let Some(path) = target_toolchain
+        && !definitions.iter().any(|(k, _)| k == "CMAKE_TOOLCHAIN_FILE")
+        && env::var_os("CMAKE_TOOLCHAIN_FILE").is_none()
+    {
+        configure.env("CMAKE_TOOLCHAIN_FILE", path);
+    }
     configure.env("VCPKG_DISABLE_METRICS", "1");
     configure
         .arg("-S")

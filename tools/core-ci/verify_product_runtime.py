@@ -52,6 +52,9 @@ def main():
     parser.add_argument("--plugin-id", required=True)
     parser.add_argument("--mode", choices=("standalone", "signed-input"), required=True)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--skip-dynamic-load", action="store_true",
+                        default=os.environ.get("SHINKI_VERIFY_DYNAMIC_LOAD") == "false",
+                        help="Verify the staged package and tracked descriptor without executing the library")
     args = parser.parse_args()
     version = os.environ["SHINKI_EMU_PRODUCT_VERSION"]
     args.artifact = Path(os.path.abspath(args.artifact))
@@ -66,6 +69,9 @@ def main():
     with ZipFile(args.artifact / receipt["archive"]["name"]) as package:
         manifest = json.loads(package.read("core.json"))
         runtime = verify_stage(args, manifest, version, package.read("source-commit.txt"))
+        if args.skip_dynamic_load:
+            print("Static verification passed. Native dynamic loading was skipped.")
+            return
         if args.target.endswith("-android"):
             return  # A desktop runner cannot load a Bionic ELF or bind JNI.
         include = Path(__file__).resolve().parents[2] / "Source/FamilyApi/shinki-emu-abi/include"

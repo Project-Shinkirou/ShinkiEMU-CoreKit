@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "GPL-3.0-only"
 
 [features]
+emscripten-pthreads = []
 browser-movie = ["video", "dep:shinki-emu-abi"]
 storage = ["dep:tempfile"]
 afs = ["dep:shinki-emu-formats"]

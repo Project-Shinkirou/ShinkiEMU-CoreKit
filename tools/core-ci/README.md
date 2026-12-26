@@ -2,7 +2,7 @@
 
 This contract builds and packages one core from its own Git checkout. The reusable workflow has read-only repository permissions, disables credential persistence, and uploads CI artifacts only. It never dispatches a release. The opt-in OHOS setup fetches just the pinned Manager SDK installer.
 
-Set `platform-setup: true` for native hosted builds. Use Linux for Linux and Android (NDK 30.0.16248370, API 28), matching macOS hosts for Apple targets, and Windows for MSVC and OHOS. For OHOS, declare the workflow target and SONAME in `.shinki/core.toml`. Cargo receives target-specific linker flags. Preserve them when adding engine flags. The optional `.shinki/check-stage.py` runs from the workspace before mandatory verification. Set `verify-product-runtime: true` to validate product descriptors and manifests. Use `archive-signed-input: true` for signed-host release ZIPs and include both `signed-input` and `standalone` artifacts in the publication pattern.
+Set `platform-setup: true` for native hosted builds. Use Linux for Linux and Android (NDK 30.0.16248370, API 28), macOS hosts with the target SDK for Apple targets, and Windows for MSVC and OHOS. For OHOS, declare the workflow target and SONAME in `.shinki/core.toml`. Cargo receives target-specific linker flags. Preserve them when adding engine flags. The optional `.shinki/check-stage.py` runs from the workspace before mandatory verification. Set `verify-product-runtime: true` to validate product descriptors and manifests. Use `archive-signed-input: true` for signed-host release ZIPs and include both `signed-input` and `standalone` artifacts in the publication pattern.
 
 ## Producer and workflow inputs
 
@@ -187,3 +187,21 @@ closure and license checks run. No package, receipt or artifact is generated or
 uploaded, including in private repositories. A candidate run cannot supply
 release inputs. Use the normal tagged workflow with reviewed identity and
 complete target verification for publication.
+
+
+### Cross-compilation and load checks
+
+Set the caller repository variable `SHINKI_BUILD_RUNNERS` to a JSON object such as
+`{"aarch64-apple-darwin":"macos-15-intel","x86_64-apple-darwin":"macos-15-intel"}`
+to route selected targets to available SDK hosts before dispatch. Unlisted targets
+use the caller's runner. Routing does not install arbitrary foreign SDKs or retry
+queued jobs. Keep the original target in the build, closure, artifact and publisher.
+For Darwin, use the target-specific CMake toolchain provided by setup_native.py.
+Do not run host tests against foreign binaries.
+
+With platform setup, foreign targets skip native loading automatically. Set
+`verify-dynamic-load: false` to opt out on a matching runner. Keep
+`verify-product-runtime: true` for first-party manifest and provenance checks.
+Producer-specific probes should honor `SHINKI_VERIFY_DYNAMIC_LOAD=false`.
+The command-line verifier also accepts `--skip-dynamic-load`. Record actual
+execution separately from static checks and cross-compilation.

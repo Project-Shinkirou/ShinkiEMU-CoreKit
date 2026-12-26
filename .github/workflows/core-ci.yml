@@ -8,9 +8,13 @@ on:
         type: boolean
         default: false
       platform-setup:
-        description: Prepare native Rust and platform tools on the matching hosted runner
+        description: Prepare native Rust and platform tools on a compatible build host
         type: boolean
         default: false
+      verify-dynamic-load:
+        description: Run native loading probes on compatible hosts when runtime verification is enabled
+        type: boolean
+        default: true
       verify-product-runtime:
         description: Compare the stage and native descriptor to a first-party runtime record
         type: boolean
@@ -79,7 +83,9 @@ permissions:
 
 jobs:
   core:
-    runs-on: ${{ inputs.runner }}
+    # A repository may route individual targets to compatible SDK hosts.
+    # Keep the requested target unchanged even when both Mac slices share a runner.
+    runs-on: ${{ fromJSON(vars.SHINKI_BUILD_RUNNERS || '{}')[inputs.target] || inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       COREKIT_REV: ${{ inputs.corekit-rev }}
@@ -171,7 +177,10 @@ jobs:
               echo 'IPHONEOS_DEPLOYMENT_TARGET=16.0' >> "$GITHUB_ENV"
             else
               xcrun --sdk macosx --show-sdk-path
-              test "$(rustc +stable -vV | sed -n 's/^host: //p')" = "$CORE_TARGET"
+              case "$CORE_TARGET" in
+                aarch64-apple-darwin|x86_64-apple-darwin) ;;
+                *) echo "Unsupported Xcode target $CORE_TARGET" >&2; exit 1 ;;
+              esac
             fi
           fi
           if [[ "$CORE_TARGET" == *-linux-android ]]; then
@@ -184,6 +193,29 @@ jobs:
             python -B corekit/tools/core-ci/setup_native.py "$ANDROID_HOME/ndk/$ndk"
           elif [[ "$CORE_TARGET" == *-linux-ohos && -n "$CORE_VERSION" ]]; then
             python -B corekit/tools/core-ci/setup_native.py
+          fi
+          host=$(rustc +stable -vV | sed -n 's/^host: //p')
+          test -n "$host"
+          if [[ "$host" != "$CORE_TARGET" ]]; then
+            echo "Cross-compiling. Target execution requires a separate runtime check." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$CORE_TARGET" == *-apple-darwin ]]; then
+              test "$RUNNER_OS" = macOS
+              python -B corekit/tools/core-ci/setup_native.py
+            fi
+          fi
+          echo "SHINKI_BUILD_HOST=$host" >> "$GITHUB_ENV"
+          echo "Build host $host, requested target $CORE_TARGET" >> "$GITHUB_STEP_SUMMARY"
+      - name: Select runtime verification mode
+        shell: bash
+        env:
+          REQUEST_LOAD: ${{ inputs.verify-dynamic-load }}
+        run: |
+          set -euo pipefail
+          if [[ "$REQUEST_LOAD" == false || ( -n "${SHINKI_BUILD_HOST:-}" && "$SHINKI_BUILD_HOST" != "$CORE_TARGET" ) ]]; then
+            echo "SHINKI_VERIFY_DYNAMIC_LOAD=false" >> "$GITHUB_ENV"
+            echo "Dynamic loading skipped for $CORE_TARGET (requested=$REQUEST_LOAD, host=${SHINKI_BUILD_HOST:-unspecified})." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "SHINKI_VERIFY_DYNAMIC_LOAD=true" >> "$GITHUB_ENV"
           fi
       - name: Prepare, test and build the target's core
         working-directory: producer

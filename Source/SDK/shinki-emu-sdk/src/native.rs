@@ -1,7 +1,11 @@
 //! C ABI validation and cancellation shared by native core owners.
 use crate::runtime;
 pub mod async_text;
-#[cfg(not(target_arch = "wasm32"))]
+// Emscripten pthread workers can own blocking loops. Never run one on the browser event loop.
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(target_os = "emscripten", feature = "emscripten-pthreads")
+))]
 pub mod pump;
 use shinki_emu_abi as abi;
 use std::path::Path;

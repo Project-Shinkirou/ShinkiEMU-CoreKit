@@ -45,10 +45,31 @@ def cross_env(target, sdk, temp, soname=None):
     return values
 
 
+def darwin_env(target, temp):
+    # Use a target-specific toolchain. Do not redirect Cargo host dependencies.
+    arch = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}[target]
+    key = target.replace("-", "_")
+    toolchain = temp / f"{target}.cmake"
+    toolchain.write_text(
+        'set(CMAKE_SYSTEM_NAME Darwin)\n'
+        f'set(CMAKE_SYSTEM_PROCESSOR {arch})\n'
+        f'set(CMAKE_OSX_ARCHITECTURES {arch} CACHE STRING "Target slice")\n'
+        'set(CMAKE_OSX_SYSROOT macosx CACHE STRING "Target SDK")\n',
+        encoding="utf8",
+    )
+    return {
+        f"CMAKE_TOOLCHAIN_FILE_{key}": str(toolchain),
+        f"CFLAGS_{key}": f"-arch {arch}",
+        f"CXXFLAGS_{key}": f"-arch {arch}",
+    }
+
+
 def main():
     target = os.environ["CORE_TARGET"]
     temp = Path(os.environ["RUNNER_TEMP"])
-    if target.endswith("-android"):
+    if target.endswith("-apple-darwin"):
+        env = darwin_env(target, temp)
+    elif target.endswith("-android"):
         env = cross_env(target, Path(sys.argv[1]), temp)
     else:
         spec = product_spec(Path("producer").resolve(), os.environ["CORE_COMMIT"])
