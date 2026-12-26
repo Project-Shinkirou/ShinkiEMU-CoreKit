@@ -308,6 +308,8 @@ pub(crate) fn system(name: &str, target: &str) -> bool {
         "libdrm.so.2",
         // OpenGL dispatch belongs to the distribution's graphics driver stack.
         "libGL.so.1",
+        "libEGL.so.1",
+        "libGLESv2.so.2",
         "libGLX.so.0",
         "libOpenGL.so.0",
         "libX11.so.6",
@@ -469,6 +471,19 @@ pub(crate) fn closure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_glvnd_uses_versioned_dispatch_libraries() {
+        let target = "x86_64-unknown-linux-gnu";
+        for name in ["libEGL.so.1", "libGLESv2.so.2"] {
+            assert!(system(name, target));
+            assert!(!system(name, "aarch64-linux-android"));
+        }
+        for name in ["libEGL.so", "libGLESv2.so", "libEGL_mesa.so.0", "libavcodec.so.61"] {
+            assert!(!system(name, target));
+        }
+    }
+
     use object::macho::{
         CPU_TYPE_ARM64, CPU_TYPE_X86_64, CpuType, FileType, LC_LOAD_DYLIB, MH_BUNDLE, MH_DYLIB,
         MH_MAGIC_64,

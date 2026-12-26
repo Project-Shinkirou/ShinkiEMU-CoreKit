@@ -171,7 +171,7 @@ jobs:
             echo "BASH_ENV=$startup" >> "$GITHUB_ENV"
           elif [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf clang libclang-dev autoconf automake libtool libtool-bin libltdl-dev autoconf-archive gperf bison flex python3-jinja2 python3-venv libasound2-dev libssl-dev libudev-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libvulkan-dev zip unzip
+            sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf clang libclang-dev autoconf automake libtool libtool-bin libltdl-dev autoconf-archive gperf bison flex python3-jinja2 python3-venv libasound2-dev libssl-dev libudev-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl-dev libgles-dev libvulkan-dev zip unzip
           elif [[ "$RUNNER_OS" == macOS ]]; then
             brew install autoconf automake libtool pkgconf nasm yasm
             if [[ "$CORE_TARGET" == *-apple-ios* ]]; then
