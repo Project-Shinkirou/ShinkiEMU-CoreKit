@@ -49,3 +49,20 @@ s.step(12)
 next.free()
 assert.deepEqual(calls, [10, 'draw', [1, .5, .5, 0], ['pause', 1], ['pause', 0],
   ['control', 1], 'finish', 'flush', 'finish'])
+
+// OpenGL cores publish bottom-up rows, with undefined alpha bytes.
+const source = [9, 8, 7, 0, 6, 5, 4, 17]
+m.HEAPU8 = new Uint8Array(new SharedArrayBuffer(12))
+m.HEAPU8.set(source, 4)
+m._height = () => 2
+m._bottomUp = m._ignoreAlpha = () => 1
+let image
+globalThis.ImageData = class {
+  constructor(data) { image = data }
+}
+const gl = openSession(host)
+gl.step(13)
+assert.ok(image.buffer instanceof ArrayBuffer)
+assert.deepEqual([...image], [6, 5, 4, 255, 9, 8, 7, 255])
+assert.deepEqual([...m.HEAPU8.subarray(4)], source)
+gl.free()

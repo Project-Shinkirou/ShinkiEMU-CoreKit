@@ -419,6 +419,8 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *step(double ms) {
 }
 EMSCRIPTEN_KEEPALIVE unsigned width() { return frame.info.raster.width; }
 EMSCRIPTEN_KEEPALIVE unsigned height() { return frame.info.raster.height; }
+EMSCRIPTEN_KEEPALIVE int bottomUp() { return frame.info.rows == ShinkiEmuROWS_BOTTOM_UP; }
+EMSCRIPTEN_KEEPALIVE int ignoreAlpha() { return frame.info.alpha == ShinkiEmuALPHA_IGNORED; }
 EMSCRIPTEN_KEEPALIVE int hasGamepad() {
   return result.session && gamepad;
 }

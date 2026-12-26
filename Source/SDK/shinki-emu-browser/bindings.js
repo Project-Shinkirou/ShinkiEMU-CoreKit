@@ -136,8 +136,20 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
         frame.width = w
         frame.height = h
       }
-      const view = new Uint8ClampedArray(m.HEAPU8.buffer, p, w * h * 4)
-      frame.getContext('2d').putImageData(new ImageData(view.buffer instanceof ArrayBuffer ? view : view.slice(), w, h), 0, 0)
+      const view = new Uint8ClampedArray(m.HEAPU8.buffer, p >>> 0, w * h * 4)
+      // ImageData expects top-down unshared RGBA. Never mutate a leased frame.
+      const opaque = m._ignoreAlpha?.()
+      let pixels = view
+      if (m._bottomUp?.()) {
+        pixels = new Uint8ClampedArray(view.length)
+        const stride = 4 * w
+        for (let y = 0; y < h; ++y)
+          pixels.set(view.subarray(y * stride, (y + 1) * stride), (h - y - 1) * stride)
+      } else if (opaque || !(view.buffer instanceof ArrayBuffer)) {
+        pixels = view.slice()
+      }
+      if (opaque) for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
+      frame.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0)
       ready = true
       draw()
     },
