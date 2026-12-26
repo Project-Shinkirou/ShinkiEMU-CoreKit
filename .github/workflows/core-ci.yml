@@ -312,18 +312,25 @@ jobs:
       CORE_REPO: https://github.com/${{ github.repository }}
       CORE_COMMIT: ${{ inputs.source-commit || github.sha }}
       CORE_PLUGIN: ${{ inputs.plugin-id }}
+      CORE_ATTRIBUTION: ${{ inputs.attribution }}
       CORE_VERSION: ${{ inputs.version }}
     steps:
-      - name: Require a versioned first-party Web build
+      - name: Require a versioned Web build
         env:
-          SUPPORTED: ${{ inputs.mode == 'standalone' && !inputs.candidate-only && !inputs.archive-signed-input && !inputs.attribution && !inputs.verify-product-runtime }}
+          SUPPORTED: ${{ inputs.mode == 'standalone' && !inputs.candidate-only && !inputs.archive-signed-input && !inputs.verify-product-runtime }}
         run: |
           set -euo pipefail
-          [[ "$SUPPORTED" == true && -n "$CORE_VERSION" ]]
+          [[ "$SUPPORTED" == true ]]
+          if [[ -n "$CORE_ATTRIBUTION" ]]; then
+            [[ -z "$CORE_VERSION" && "$CORE_ATTRIBUTION" =~ ^\.shinki/[A-Za-z0-9_-]+\.json$ ]]
+          else
+            [[ -n "$CORE_VERSION" ]]
+          fi
           [[ "$CORE_COMMIT" =~ ^[0-9a-f]{40}$ && "$COREKIT_REV" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: producer
+          submodules: ${{ inputs.submodules }}
           ref: ${{ inputs.source-commit || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -350,6 +357,17 @@ jobs:
           "$RUNNER_TEMP/emsdk/emsdk" install 6.0.6
           "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.6
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          if [[ -n "$CORE_ATTRIBUTION" ]]; then
+            export SHINKI_WEB_MANAGER="$GITHUB_WORKSPACE/manager"
+            export SHINKI_COREKIT_ROOT="$GITHUB_WORKSPACE/corekit"
+            export RUSTUP_TOOLCHAIN=stable
+            (cd producer && python3 -B .shinki/core-ci.py --target wasm32-unknown-emscripten \
+              --mode standalone --out "$RUNNER_TEMP/browser")
+            python3 -B corekit/tools/core-ci/stage_web.py --source producer --bundle "$RUNNER_TEMP/browser/core.zip" \
+              --repo "$CORE_REPO" --commit "$CORE_COMMIT" --plugin "$CORE_PLUGIN" \
+              --target wasm32-unknown-emscripten --attribution "$CORE_ATTRIBUTION" --output core-artifact
+            exit 0
+          fi
           cargo +stable install cargo-about --version 0.9.3 --locked --features cli --bin cargo-about
           python3 -B corekit/tools/core-ci/threaded_web.py --source producer --manager manager \
             --work "$RUNNER_TEMP/browser" --repo "$CORE_REPO" --commit "$CORE_COMMIT" \

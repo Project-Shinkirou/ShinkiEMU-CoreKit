@@ -31,3 +31,15 @@ class BranchPolicy(TestCase):
         for branch in ("side", "feature/shinki", "shinki~1", "shinki..etc"):
             with self.subTest(branch=branch), self.assertRaises(ValueError):
                 self.check(branch, branch)
+
+import unittest
+
+class ProducerNames(unittest.TestCase):
+    def test_yuri_owner_is_exact(self):
+        from stage_core import fork_owner
+        base = "https://github.com/Project-Shinkirou/"
+        fork_owner(base + "OnscripterYuri", "onscripter-yuri")
+        for name, plugin in [("OnscripterYuri", "OnscripterYuri"), ("onscripter-yuri", "onscripter-yuri"),
+                             ("Another", "onscripter-yuri")]:
+            with self.assertRaises(ValueError):
+                fork_owner(base + name, plugin)

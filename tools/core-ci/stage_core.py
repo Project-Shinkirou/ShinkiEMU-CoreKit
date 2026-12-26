@@ -237,7 +237,10 @@ def fork_owner(repo, plugin_id):
                 "nightly producer must be the CrySirror fork")
         return
     _, name = repo_parts(repo)
-    expected = "whitealbum2-Android" if name == "shinki-leaf" else name
+    # Legacy package IDs survive repository migrations. Never normalize arbitrary owners.
+    expected = {"shinki-leaf": "whitealbum2-Android", "OnscripterYuri": "onscripter-yuri"}.get(name, name)
+    if plugin_id == "onscripter-yuri":
+        require(repo == "https://github.com/Project-Shinkirou/OnscripterYuri", "unexpected ONScripter owner")
     require(not name.startswith("shinki-emu-") and plugin_id == expected,
             "fork plugin does not match the designated repository")
 
