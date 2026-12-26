@@ -12,7 +12,7 @@ from core_runtime import SCHEMA_V2, validate_runtime
 from stage_core import WEB_TARGETS, ABI, COMMIT, DIGEST, MAX_ARCHIVE, MAX_ENTRIES, MAX_EXTRACTED, MAX_MANIFEST
 from stage_core import PRODUCT_COMMIT, SCHEMA, decode_json, digest, exact, fields, json_doc, plain, portable
 from stage_core import fork_owner, fork_version, product_owner, product_version, repo_parts, require
-from stage_core import SIGNED, STANDALONE
+from stage_core import SIGNED, STANDALONE, check_web_implementations, checked_source, tracked_runtime
 
 
 def manifest_records(data, plugin_id, origin, version=None):
@@ -90,6 +90,7 @@ def verify_standalone(root, plugin_id, target):
             spec = decode_json(package.read("web.json"))
             require((spec["plugin_id"], spec["version"], spec["target"], spec["abi_layout"]) ==
                     (plugin_id, receipt["version"], target, "53484b4900040002"), "Web descriptor mismatch")
+            check_web_implementations(spec, manifest["runtime"])
             with package.open(manifest["library"]) as wasm:
                 require(wasm.read(8) == bytes.fromhex("0061736d01000000"), "invalid WebAssembly")
         for member in members:
@@ -121,6 +122,7 @@ def verify_signed_input(root, plugin_id, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--source", type=Path, help="Compare the runtime to the exact producer checkout")
     parser.add_argument("--plugin-id", required=True)
     parser.add_argument("--target", required=True)
     parser.add_argument("--mode", choices=("standalone", "signed-input"), required=True)
@@ -131,6 +133,15 @@ def main():
             verify_standalone(root, args.plugin_id, args.target)
         else:
             verify_signed_input(root, args.plugin_id, args.target)
+        if args.source:
+            source = args.source.resolve()
+            standalone = args.mode == "standalone"
+            directory = root if standalone else root / args.target / args.plugin_id
+            origin = json_doc(directory / ("receipt.json" if standalone else "origin.json"))
+            checked_source(source, origin["repo"], origin["commit"])
+            runtime = tracked_runtime(source, origin["commit"], args.target)
+            require(json_doc(directory / "core.json").get("runtime") == runtime,
+                    "artifact runtime descriptor differs from the exact producer")
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print(f"verify_core_asset: {error}", file=sys.stderr)
         return 1

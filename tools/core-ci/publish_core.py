@@ -11,7 +11,7 @@ import zipfile
 from core_runtime import SCHEMA_V2
 from stage_core import WEB_TARGETS, tracked_bytes, decode_json, COMMIT, PLATFORMS, SIGNED_RELEASE_PLATFORMS, canonical_version, checked_source
 from stage_core import exact, json_doc, plain, product_version, repo_parts, require
-from stage_core import SCHEMA, tracked_runtime
+from stage_core import SCHEMA, tracked_runtime, tracked_web_target
 from verify_core_asset import verify_standalone
 
 ORG = "Project-Shinkirou"
@@ -76,9 +76,8 @@ def validate(args):
     release_targets = WEB_TARGETS.keys() | PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys()
     require(type(matrix) is list and matrix and len(matrix) == len(set(matrix)) and set(matrix) <= release_targets,
             "expected a nonempty standalone target list without duplicates")
-    opt_in = source / ".shinki" / "web-target.json"
-    configured = {decode_json(tracked_bytes(source, opt_in, commit))["target"]} if opt_in.exists() else set()
-    require(configured <= WEB_TARGETS.keys() and set(matrix) & WEB_TARGETS.keys() == configured,
+    configured = tracked_web_target(source, commit)
+    require(set(matrix) & WEB_TARGETS.keys() == ({configured} if configured else set()),
             "Web target differs from producer plan")
     identity, targets, uploads = None, set(), {}
     for directory in args.artifacts:

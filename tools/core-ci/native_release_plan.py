@@ -1,5 +1,5 @@
-from stage_core import (PLATFORMS, SIGNED_RELEASE_PLATFORMS, decode_json, exact,
-                        fields, require, tracked_bytes)
+from stage_core import (PLATFORMS, SIGNED_RELEASE_PLATFORMS, WEB_TARGETS, decode_json, exact,
+                        fields, require, tracked_bytes, tracked_web_target)
 
 
 def checked_targets(source, commit, plugin, sequence, tag=None, *, upstream=None):
@@ -20,7 +20,10 @@ def checked_targets(source, commit, plugin, sequence, tag=None, *, upstream=None
     targets = plan["targets"]
     require(type(targets) is list and all(type(t) is str for t in targets)
             and len(targets) == len(set(targets))
-            and set(targets) <= PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys()
+            and set(targets) <= PLATFORMS.keys() | SIGNED_RELEASE_PLATFORMS.keys() | WEB_TARGETS.keys()
             and set(targets) & SIGNED_RELEASE_PLATFORMS.keys(),
             "expected distinct native targets including a signed host")
+    web = tracked_web_target(source, commit)
+    require(set(targets) & WEB_TARGETS.keys() == ({web} if web else set()),
+            "Web target differs from native release plan")
     return set(targets)

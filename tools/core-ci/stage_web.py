@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from stage_core import (ABI, MAX_ARCHIVE, MAX_MANIFEST, SCHEMA_V2, WEB_TARGETS,
-                        canonical_version, checked_source, decode_json, digest,
+                        canonical_version, check_web_implementations, checked_source, decode_json, digest,
                         json_bytes, plain, portable, require, tracked_bytes,
                         tracked_runtime, write_release_zip)
 from verify_core_asset import verify_standalone
@@ -30,12 +30,13 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
     version, identity, _ = canonical_version(source, repo, commit, plugin, version, attribution)
     runtime = tracked_runtime(source, commit, target)
     require(runtime, "missing tracked Web runtime")
-    if "implementations" in spec:
-        require(spec["implementations"] == runtime["implementations"],
-                "Web implementations differ from the tracked runtime")
-    else:
-        require({"family_id": spec["family_id"], "plugin_id": plugin}
-                in runtime["implementations"], "family missing in runtime")
+    subset = (source / ".shinki/web-runtime.json").exists()
+    require("implementations" in spec or ("family_id" in spec and not subset),
+            "Web subsets must list their implementations")
+    check_web_implementations(spec, runtime)
+    if identity and (source / ".shinki/native-release.json").exists():
+        from native_release_plan import checked_targets
+        checked_targets(source, commit, plugin, identity["release_sequence"], upstream=identity["upstream"])
     require(plain(bundle, file=True).stat().st_size <= MAX_ARCHIVE, "oversized bundle")
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(bundle) as z:
@@ -46,6 +47,8 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
                 manifest["runtime"]["target"] == target and manifest["plugin_id"] == plugin and
                 manifest["version"] == spec["version"] and "identity" not in manifest,
                 "wrong runner output")
+        if subset:
+            require(manifest["runtime"] == runtime, "runner runtime differs from tracked Web subset")
         require(len(z.infolist()) <= 8192 and sum(i.file_size for i in z.infolist()) <= MAX_ARCHIVE,
                 "runner archive exceeds bounds")
         for item in manifest["files"]:

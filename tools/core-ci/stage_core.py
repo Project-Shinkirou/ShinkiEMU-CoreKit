@@ -198,16 +198,20 @@ def tracked_bytes(source, path, commit):
     return subprocess.check_output(["git", "-C", str(source), "cat-file", "blob", f"{commit}:{relative}"])
 
 
-def tracked_runtime(source, commit, target):
-    relative = ".shinki/runtime.json"
+def _runtime_source(source, commit, relative):
     mode = git(source, "ls-tree", commit, "--", relative)
     if not mode:
+        require(not (source / relative).exists(), "untracked runtime descriptor")
         return None
     require(mode.startswith("100644 blob ") or mode.startswith("100755 blob "),
             "runtime descriptor must be a tracked regular file")
     raw = tracked_bytes(source, source / relative, commit)
     require(len(raw) <= MAX_MANIFEST, "runtime descriptor exceeds manifest bounds")
-    spec = fields(decode_json(raw), "display_name android_context implementations", "runtime source")
+    return fields(decode_json(raw), "display_name android_context implementations", "runtime source")
+
+
+def _expand_runtime(spec, target):
+    fields(spec, "display_name android_context implementations", "runtime source")
     context = spec["android_context"]
     if isinstance(context, dict):
         for row, value in context.items():
@@ -222,6 +226,58 @@ def tracked_runtime(source, commit, target):
             context = "optional"
     return validate_runtime({**spec, "target": target, "android_context": context},
                             target, STANDALONE.keys() | SIGNED.keys() | WEB_TARGETS.keys())
+
+
+def web_runtime_subset(native_spec: dict, web_spec: dict) -> dict:
+    """Validate raw producer records before the Android policy is normalized."""
+    for spec in (native_spec, web_spec):
+        _expand_runtime(spec, "wasm32-unknown-emscripten")
+    require(all(web_spec[key] == native_spec[key] for key in ("display_name", "android_context")),
+            "Web runtime must preserve native display name and Android policy")
+    native = native_spec["implementations"]
+    web = web_spec["implementations"]
+    # validate_runtime already enforces nonempty, ordered, unique plugin IDs.
+    require(len(web) < len(native) and all(row in native for row in web),
+            "Web implementations must be a strict subset of native plugin and family pairs")
+    return web_spec
+
+
+def tracked_web_target(source, commit):
+    """Return the single target explicitly opted into by the producer, if any."""
+    path = source / ".shinki/web-target.json"
+    if not path.exists():
+        require(not (source / ".shinki/web-runtime.json").exists(),
+                "Web runtime requires a tracked Web target")
+        return None
+    plan = decode_json(tracked_bytes(source, path, commit))
+    require(type(plan) is dict and type(plan.get("target")) is str and plan["target"] in WEB_TARGETS,
+            "invalid Web target")
+    return plan["target"]
+
+
+def tracked_runtime(source, commit, target):
+    spec = _runtime_source(source, commit, ".shinki/runtime.json")
+    if target in WEB_TARGETS:
+        web = _runtime_source(source, commit, ".shinki/web-runtime.json")
+        if web is not None:
+            require(spec is not None and tracked_web_target(source, commit) == target,
+                    "Web subset requires the native runtime and matching Web target")
+            spec = web_runtime_subset(spec, web)
+    return _expand_runtime(spec, target) if spec is not None else None
+
+
+def check_web_implementations(spec, runtime):
+    implementations = runtime["implementations"]
+    if "implementations" in spec:
+        require(spec["implementations"] == implementations,
+                "Web implementations differ from the runtime")
+    elif "family_id" in spec:
+        require({"family_id": spec["family_id"], "plugin_id": spec["plugin_id"]} in implementations,
+                "Web family missing in runtime")
+    else:
+        # Older single-plugin packages only record their container ID.
+        require(len(implementations) == 1 and implementations[0]["plugin_id"] == spec["plugin_id"],
+                "Web descriptor must identify its implementations")
 
 
 def product_owner(repo, plugin_id):

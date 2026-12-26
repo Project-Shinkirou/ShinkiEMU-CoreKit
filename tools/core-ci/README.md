@@ -172,6 +172,9 @@ a missing runner artifact.
 A non-libretro fork publishing a native matrix with signed-host inputs tracks
 `.shinki/native-release.json` containing exactly `plugin_id`, `tag` and `targets`.
 The list includes all standalone and signed-host Rust triples for that release.
+When the fork also ships a browser ZIP, list exactly one Web triple matching
+the tracked `.shinki/web-target.json`. The same tag, attribution and receipt
+checks apply to the whole matrix, including the signed-host inputs.
 The tag must match the reviewed attribution sequence. The publisher compares
 the complete set to verified v2 receipts at the tagged commit. Libretro keeps its
 own plan. Set `archive-signed-input: true` for signed-host rows and download both
@@ -205,6 +208,22 @@ With platform setup, foreign targets skip native loading automatically. Set
 Producer-specific probes should honor `SHINKI_VERIFY_DYNAMIC_LOAD=false`.
 The command-line verifier also accepts `--skip-dynamic-load`. Record actual
 execution separately from static checks and cross-compilation.
+
+## Browser implementation subsets
+
+By default Web uses every implementation in `.shinki/runtime.json`. If a Web
+build exposes fewer logical cores, track `.shinki/web-runtime.json` with the
+same three source fields. Copy `display_name` and `android_context` exactly,
+including any target-specific Android mapping. Keep a nonempty proper subset
+of the native `implementations`, sorted by unique plugin ID, with each plugin
+and family pair unchanged. Omit the extra file for identical rosters.
+
+List those same rows in the browser descriptor's `implementations`. The
+runner ZIP must contain that runtime with the declared Web target and
+`android_context` set to `optional`. Native artifacts always use the original
+roster. To compare a staged artifact against its exact checkout, append
+`--source /path/to/producer` to `verify_core_asset.py`. The publisher always
+compares the staged runtime with the source commit.
 
 ## Threaded Rust producers
 
