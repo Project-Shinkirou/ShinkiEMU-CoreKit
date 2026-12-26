@@ -290,7 +290,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$CORE_MODE" == signed-input ]]
-          python -B corekit/tools/core-ci/archive_signed_input.py \
+          python -B corekit/tools/core-ci/archive_signed_input.py --attribution "$CORE_ATTRIBUTION" \
             --stage core-artifact --source producer --cargo-messages core-build-input/cargo.jsonl \
             --closure core-build-input/closure.json --output assembly-artifact \
             --plugin-id "$CORE_PLUGIN" --target "$CORE_TARGET" --producer "$CORE_PRODUCER" \

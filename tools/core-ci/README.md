@@ -223,3 +223,14 @@ generates notices for the target, runs Manager's packager and stages through
 the same receipt and ZIP verifier used by the publisher. Add Web to the
 release target inventory together with the tracked plan. Keep a single
 representative PR job. Games and user saves must stay outside the package.
+
+### Recovering an interrupted upload or staging failure
+
+For a failed tag run with valid standalone receipts, the default branch can
+call the same publisher from a maintainer dispatch with `recover-run` set to
+the original numeric run ID. This mode accepts a failed same-repository tag
+push only, with a lightweight tag still pointing at its original SHA. Check
+out that SHA with `source-commit` when building missing targets. Supply the
+complete original target set to the publisher. Duplicate targets, foreign
+identities and changes to the public tag or previously published assets
+remain errors. The archive step reads the same attribution file as staging.

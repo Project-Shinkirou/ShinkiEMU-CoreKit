@@ -15,6 +15,13 @@ from stage_core import (
 from verify_core_asset import verify_signed_input, verify_standalone
 
 
+def attribution_path(source, path):
+    relative = Path(path or ".shinki/attribution.json")
+    require(not relative.is_absolute() and not relative.drive and ".." not in relative.parts
+            and relative.suffix == ".json", "invalid fork attribution path")
+    return source / relative
+
+
 def archive(args):
     stage = Path(os.path.abspath(args.stage))
     closure_path = Path(os.path.abspath(args.closure))
@@ -35,7 +42,7 @@ def archive(args):
         repo, commit = origin["repo"], origin["commit"]
         checked_source(source, repo, commit)
         version, identity, _ = canonical_version(
-            source, repo, commit, plugin, None, source / ".shinki/attribution.json")
+            source, repo, commit, plugin, None, attribution_path(source, getattr(args, "attribution", None)))
         allowed = {"aarch64-apple-ios"}
         if (source / ".shinki/libretro.json").exists():
             from libretro_plan import read_plan
@@ -70,6 +77,7 @@ def main():
         parser.add_argument(f"--{name}", required=True, type=Path)
     for name in ("plugin-id", "producer", "library-package"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--attribution", help="The same tracked attribution used for staging")
     parser.add_argument("--target", required=True, choices=SIGNED_RELEASE_PLATFORMS)
     try:
         archive(parser.parse_args())

@@ -31,3 +31,13 @@ class NativeReleasePlan(TestCase):
             for bad in [None, dict(source, commit="c"*40), dict(source, ref_kind="tag")]:
                 with self.assertRaises(ValueError):
                     check(bad)
+
+    def test_assembly_reads_the_same_attribution_as_staging(self):
+        from archive_signed_input import attribution_path
+        root = Path("producer")
+        self.assertEqual(attribution_path(root, ""), root / ".shinki/attribution.json")
+        self.assertEqual(attribution_path(root, ".shinki/release-attribution.json"),
+                         root / ".shinki/release-attribution.json")
+        for bad in ("../other.json", str(Path("unrelated.json").resolve()), ".shinki/notes.md"):
+            with self.assertRaises(ValueError):
+                attribution_path(root, bad)

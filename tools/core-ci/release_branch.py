@@ -26,4 +26,4 @@ def verify(source, repo, plugin, commit, default, attribution):
 
 if __name__ == "__main__":
     verify(Path("producer").resolve(), os.environ["CORE_REPO"], os.environ["CORE_PLUGIN"],
-           os.environ["GITHUB_SHA"], os.environ["DEFAULT_BRANCH"], os.environ["CORE_ATTRIBUTION"])
+           os.getenv("VERIFIED_COMMIT", os.environ["GITHUB_SHA"]), os.environ["DEFAULT_BRANCH"], os.environ["CORE_ATTRIBUTION"])
