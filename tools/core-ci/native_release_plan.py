@@ -2,7 +2,7 @@ from stage_core import (PLATFORMS, SIGNED_RELEASE_PLATFORMS, decode_json, exact,
                         fields, require, tracked_bytes)
 
 
-def checked_targets(source, commit, plugin, sequence, tag=None):
+def checked_targets(source, commit, plugin, sequence, tag=None, *, upstream=None):
     """Validate the complete, tracked native fork matrix before staging or publishing."""
     require(not (source / ".shinki/libretro-apple.json").exists()
             and not (source / ".shinki/libretro.json").exists(),
@@ -10,7 +10,12 @@ def checked_targets(source, commit, plugin, sequence, tag=None):
     plan = fields(decode_json(tracked_bytes(source, source / ".shinki/native-release.json", commit)),
                   "plugin_id tag targets", "native release plan")
     require(plan["plugin_id"] == plugin, "unexpected native producer")
-    exact(r"[0-9]+\.[0-9]+\.[0-9]+-shinki-" + str(sequence), plan["tag"], "allocated release tag")
+    if plan["tag"].startswith("snapshot-"):
+        require(upstream and upstream["ref_kind"] == "branch" and
+                plan["tag"] == f"snapshot-{upstream['commit'][:12]}-shinki-{sequence}",
+                "snapshot must match the reviewed upstream branch commit and release sequence")
+    else:
+        exact(r"[0-9]+\.[0-9]+\.[0-9]+-shinki-" + str(sequence), plan["tag"], "allocated release tag")
     require(tag is None or tag == plan["tag"], "unreviewed native release tag")
     targets = plan["targets"]
     require(type(targets) is list and all(type(t) is str for t in targets)

@@ -42,7 +42,7 @@ def archive(args):
             allowed = set(read_plan(source, commit)["targets"]) & SIGNED_RELEASE_PLATFORMS.keys()
         elif (source / ".shinki/native-release.json").exists():
             from native_release_plan import checked_targets
-            allowed = checked_targets(source, commit, plugin, identity["release_sequence"])
+            allowed = checked_targets(source, commit, plugin, identity["release_sequence"], upstream=identity["upstream"])
         require(target in allowed and manifest["identity"] == identity
                 and manifest["version"] == version and manifest["runtime"] == tracked_runtime(source, commit, target),
                 "unverified fork assembly input")
