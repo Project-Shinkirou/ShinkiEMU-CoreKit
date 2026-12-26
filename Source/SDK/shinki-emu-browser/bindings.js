@@ -1,15 +1,26 @@
 let runtime
 export const instance=()=>runtime
 export default async function init({module_or_path}) {
- const mod=module_or_path instanceof WebAssembly.Module?module_or_path:await WebAssembly.compile(module_or_path)
- let exports
- runtime=await createCore({instantiateWasm(imports,receive){
-   const inst=new WebAssembly.Instance(mod,imports)
-   exports=inst.exports
-   receive(inst,mod)
-   return exports
- }})
- return {...exports,__wbindgen_malloc:exports.malloc,__wbindgen_free:exports.free}
+  const mod = module_or_path instanceof WebAssembly.Module
+    ? module_or_path : await WebAssembly.compile(module_or_path)
+  let exports
+  const worker = typeof pthreadSource === 'string'
+    ? URL.createObjectURL(new Blob([pthreadSource], {type: 'text/javascript'})) : null
+  try {
+    runtime = await createCore({
+      ...(worker ? {mainScriptUrlOrBlob: worker} : {}),
+      instantiateWasm(imports, receive) {
+        const inst = new WebAssembly.Instance(mod, imports)
+        exports = inst.exports
+        receive(inst, mod)
+        return exports
+      },
+    })
+  } finally {
+    if (worker) URL.revokeObjectURL(worker)
+  }
+  return {...exports, memory: exports.memory ?? runtime.wasmMemory,
+    __wbindgen_malloc: exports.malloc, __wbindgen_free: exports.free}
 }
 
 // One cooperative session per WebAssembly instance. Both Rust and libretro
@@ -126,7 +137,7 @@ export function openSession(host, {flush, shortcut, boolSettings = [], periodic 
         frame.height = h
       }
       const view = new Uint8ClampedArray(m.HEAPU8.buffer, p, w * h * 4)
-      frame.getContext('2d').putImageData(new ImageData(view, w, h), 0, 0)
+      frame.getContext('2d').putImageData(new ImageData(view.buffer instanceof ArrayBuffer ? view : view.slice(), w, h), 0, 0)
       ready = true
       draw()
     },

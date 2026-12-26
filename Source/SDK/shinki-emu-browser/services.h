@@ -45,6 +45,21 @@ inline const ShinkiEmuFileTreeV1 files{
     [](void *, Bytes, Bytes) { return ShinkiEmuUNSUPPORTED; },
     [](void *, Bytes) { return ShinkiEmuUNSUPPORTED; },
     [](void *) { return ShinkiEmuOK; }}; // Synchronous handoff to Manager's persistence queue.
+#ifdef SHINKI_BROWSER_THREADED
+// The PCM queue and consumption receipts belong to the Manager worker.
+inline int audioWrite(const float *p, size_t n) {
+  return MAIN_THREAD_EM_ASM_INT({return Module.portable.audio.write(HEAPU8,$0,$1);},p,n);
+}
+inline int audioProgress(uint64_t *a, uint64_t *p) {
+  return MAIN_THREAD_EM_ASM_INT({return Module.portable.audio.progress(HEAPU8,$0,$1);},a,p);
+}
+inline int audioFlush() {
+  return MAIN_THREAD_EM_ASM_INT({return Module.portable.audio.flush();});
+}
+inline void audioCancel() {
+  MAIN_THREAD_EM_ASM({Module.portable.audio.cancel();});
+}
+#else
 EM_JS(int, audioWrite, (const float *samples, size_t frames), {
   return Module.portable.audio.write(HEAPU8, samples, frames);
 });
@@ -53,6 +68,7 @@ EM_JS(int, audioProgress, (uint64_t *accepted, uint64_t *played), {
 });
 EM_JS(int, audioFlush, (), { return Module.portable.audio.flush(); });
 EM_JS(void, audioCancel, (), { Module.portable.audio.cancel(); });
+#endif
 inline const ShinkiEmuAudioOutputV1 audio{
     {sizeof(audio), 1}, &context,
     [](void *, const float *p, size_t n) { return audioWrite(p, n); },

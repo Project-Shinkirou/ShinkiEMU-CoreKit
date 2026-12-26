@@ -5,8 +5,13 @@
 #include <vector>
 using CaptionV1 = ShinkiEmuCaptionV1;
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <emscripten.h>
+#ifdef SHINKI_BROWSER_THREADED
+#include <emscripten/eventloop.h>
+#include <cstdlib>
+#endif
 #include "services.h"
 extern "C" int shinki_emu_query(uint32_t, const ShinkiEmuCoreApi **);
 static const ShinkiEmuCoreApi *api;
@@ -16,12 +21,24 @@ static const ShinkiEmuCooperativePumpV1 *pump;
 static ShinkiEmuOpenResult result;
 static ShinkiEmuFrameSurface frame;
 static ShinkiEmuError error;
+#ifdef SHINKI_BROWSER_THREADED
+static void caption(const uint8_t *p, int n, int draft) {
+  MAIN_THREAD_EM_ASM({ Module.onCaption(UTF8ToString($0, $1), $2); }, p,n,draft);
+}
+static void presentView(const char *epoch,const char *seq,int stable,const uint8_t *p,unsigned n) {
+  MAIN_THREAD_EM_ASM({
+    postMessage({type:"caption-view",epoch:UTF8ToString($0),seq:UTF8ToString($1),
+                 stable:!!$2,data:UTF8ToString($3,$4)});
+  },epoch,seq,stable,p,n);
+}
+#else
 EM_JS(void, caption, (const uint8_t *p, int n, int draft),
       { Module.onCaption(UTF8ToString(p, n), draft); });
 EM_JS(void, presentView, (const char *epoch,const char *seq,int stable,const uint8_t *p,unsigned n), {
   postMessage({type:"caption-view",epoch:UTF8ToString(epoch),seq:UTF8ToString(seq),
                 stable:!!stable,data:UTF8ToString(p,n)});
 });
+#endif
 static std::vector<std::pair<std::string,bool>> boolSettings;
 static unsigned sessionEpoch;
 template<bool Stable>
@@ -149,7 +166,7 @@ EM_JS(void, appendAction, (unsigned control, unsigned icon, const uint8_t *p, un
 });
 static void emit(void *, const ShinkiEmuLogRecord *) {}
 static void flush(void *) {}
-static bool closing;
+static std::atomic_bool closing{false};
 static uint32_t cancelled(void *, uint64_t) { return closing; }
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char *lastError() {
@@ -200,6 +217,24 @@ EMSCRIPTEN_KEEPALIVE int start() {
     target = static_cast<Table *>(raw);
     return 0;
   };
+#ifdef SHINKI_BROWSER_THREADED
+  // Browser hardwareConcurrency can exceed the preallocated pthread pool.
+  // Reserve workers for the producer VM, audio and movie decoders.
+  if (setenv("RAYON_NUM_THREADS", "1", 1)) return problem = ShinkiEmuCORE_ERROR;
+  const ShinkiEmuMultiCoreV1 *directory = nullptr;
+  if (auto rc = lookup("shinki.emu.multi_core", directory)) return problem = rc;
+  if (directory && directory->select_game) {
+    const ShinkiEmuCoreApi *selected = nullptr;
+    if (auto rc = directory->select_game(bytes("/game"), &selected, &error))
+      return problem = rc;
+    if (!selected || selected->header.size < sizeof(*selected) ||
+        selected->header.version != ShinkiEmuABI_VERSION ||
+        selected->layout != ShinkiEmuCORE_LAYOUT || !selected->describe || !selected->open ||
+        !selected->close || !selected->input || !selected->extension)
+      return problem = ShinkiEmuINVALID_ARGUMENT;
+    api = selected;
+  }
+#endif
   const ShinkiEmuDiagnosticsSinkV1 *sink = nullptr;
   if (auto rc = lookup("shinki.emu.diagnostics", sink)) return problem = rc;
   if (sink) {
@@ -218,8 +253,10 @@ EMSCRIPTEN_KEEPALIVE int start() {
   if (auto rc = lookup("shinki.emu.gamepad", marker)) return problem = rc;
   gamepad = marker != nullptr;
   if (auto rc = lookup("shinki.emu.cooperative_pump", pump)) return problem = rc;
+#ifndef SHINKI_BROWSER_THREADED
   if (!pump) return problem = ShinkiEmuUNSUPPORTED;
-  if (!pump->advance) return problem = ShinkiEmuINVALID_ARGUMENT;
+#endif
+  if (pump && !pump->advance) return problem = ShinkiEmuINVALID_ARGUMENT;
   if (auto rc = lookup("shinki.emu.session_pause", pauseApi)) return problem = rc;
   if (pauseApi && !pauseApi->set_paused) return problem = ShinkiEmuINVALID_ARGUMENT;
   if (auto rc = lookup("shinki.emu.session_control", actions)) return problem = rc;
@@ -301,10 +338,18 @@ EMSCRIPTEN_KEEPALIVE int start() {
     entries.push_back({bytes("shinki.emu.audio_output"), 1, sizeof(browser_host::audio), &browser_host::audio});
   }
   closing = false;
+  ShinkiEmuOpenResult opened{};
+#ifdef SHINKI_BROWSER_THREADED
+  const ShinkiEmuHostDirectoriesV1 directories{bytes("/tmp"), bytes("/game")};
+  entries.push_back({bytes("shinki.emu.directories"), 1, sizeof(directories), &directories});
+  emscripten_runtime_keepalive_push();
+#endif
   req.services = entries.data();
   req.service_count = entries.size();
-  ShinkiEmuOpenResult opened{};
   problem = api->open(&req, &opened, &error);
+#ifdef SHINKI_BROWSER_THREADED
+  if (problem || !opened.session) emscripten_runtime_keepalive_pop();
+#endif
   if (problem) return problem;
   if (!opened.session) return problem = ShinkiEmuINVALID_ARGUMENT;
   result = opened;
@@ -320,7 +365,8 @@ EMSCRIPTEN_KEEPALIVE int invoke(unsigned index,unsigned id,const uint8_t *data,u
 EMSCRIPTEN_KEEPALIVE const uint8_t *step(double ms) {
   ShinkiEmuFrameIdentity id{};
   if (!result.session) return nullptr;
-  problem = pump->advance(result.session, uint64_t(ms * 1e6), &id, &error);
+  // Threaded engines advance on their own VM worker. Only poll their frame lease here.
+  problem = pump ? pump->advance(result.session, uint64_t(ms * 1e6), &id, &error) : 0;
   if (problem) return nullptr;
   if (frame.cpu.release)
     frame.cpu.release(frame.cpu.owner);
@@ -410,6 +456,9 @@ EMSCRIPTEN_KEEPALIVE void finish() {
   frame = {};
   closing = true;
   problem = result.session ? api->close(result.session, &error) : 0;
+#ifdef SHINKI_BROWSER_THREADED
+  if (result.session) emscripten_runtime_keepalive_pop();
+#endif
   text_bridge::drop();
   text_bridge::slot={};
   result = {};

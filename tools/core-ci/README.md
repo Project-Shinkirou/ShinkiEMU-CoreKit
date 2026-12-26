@@ -205,3 +205,21 @@ With platform setup, foreign targets skip native loading automatically. Set
 Producer-specific probes should honor `SHINKI_VERIFY_DYNAMIC_LOAD=false`.
 The command-line verifier also accepts `--skip-dynamic-load`. Record actual
 execution separately from static checks and cross-compilation.
+
+## Threaded Rust producers
+
+A versioned standalone build for `wasm32-unknown-emscripten` uses
+`threaded_web.py` through the same reusable workflow. Declare
+`.shinki/web-target.json` with the target, descriptor path
+`.shinki/web/web.json` and Cargo features. The browser descriptor must declare
+`requiresSharedMemory: true`, `crate: "bindings"`, explicit user file grants
+and the same implementations as the tracked runtime. An optional
+`prepare: true` loads the producer's `web_environment()` from
+`.shinki/core-ci.py` for reviewed build inputs.
+
+Build Rust std with atomics for the pinned nightly and link the reported
+staticlib with the Emscripten pthread bridge. The driver retains Cargo messages,
+generates notices for the target, runs Manager's packager and stages through
+the same receipt and ZIP verifier used by the publisher. Add Web to the
+release target inventory together with the tracked plan. Keep a single
+representative PR job. Games and user saves must stay outside the package.

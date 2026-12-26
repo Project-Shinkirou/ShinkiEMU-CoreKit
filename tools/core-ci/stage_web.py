@@ -11,7 +11,7 @@ from stage_core import (ABI, MAX_ARCHIVE, MAX_MANIFEST, SCHEMA_V2, WEB_TARGETS,
 from verify_core_asset import verify_standalone
 
 
-def stage(source, repo, commit, plugin, target, bundle, output, version=None, attribution=None):
+def stage(source, repo, commit, plugin, target, bundle, output, version=None, attribution=None, *, notices=None):
     source, bundle, output = (path.absolute() for path in (source, bundle, output))
     if attribution:
         attribution = source / attribution
@@ -24,8 +24,13 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
             spec["abi_layout"] == "53484b4900040002", "wrong Web identity")
     version, identity, _ = canonical_version(source, repo, commit, plugin, version, attribution)
     runtime = tracked_runtime(source, commit, target)
-    require(runtime and {"family_id": spec["family_id"], "plugin_id": plugin}
-            in runtime["implementations"], "family missing in runtime")
+    require(runtime, "missing tracked Web runtime")
+    if "implementations" in spec:
+        require(spec["implementations"] == runtime["implementations"],
+                "Web implementations differ from the tracked runtime")
+    else:
+        require({"family_id": spec["family_id"], "plugin_id": plugin}
+                in runtime["implementations"], "family missing in runtime")
     require(plain(bundle, file=True).stat().st_size <= MAX_ARCHIVE, "oversized bundle")
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(bundle) as z:
@@ -49,6 +54,13 @@ def stage(source, repo, commit, plugin, target, bundle, output, version=None, at
                 decode_json((root / "web.json").read_bytes()) == spec and
                 (root / "adapter.js").read_bytes() == tracked_bytes(source, descriptor.with_name("adapter.js"), commit),
                 "runner output does not match tagged producer")
+        if notices is not None:
+            destination = root / "licenses/rust-licenses.html"
+            destination.parent.mkdir(exist_ok=True)
+            with destination.open("xb") as file:
+                file.write(plain(notices, file=True).read_bytes())
+            require(destination.stat().st_size > 0, "empty Rust notices")
+            manifest["files"].append({"path": "licenses/rust-licenses.html"})
         if identity:
             manifest["identity"] = identity
             manifest["files"] = [f for f in manifest["files"] if f["path"] != "source-commit.txt"]

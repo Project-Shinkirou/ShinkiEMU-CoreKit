@@ -16,6 +16,12 @@ from verify_core_asset import verify_standalone
 
 class TestBrowserReceipt(unittest.TestCase):
     def test_single_tag(self):
+        self.stage_fixture(False)
+
+    def test_multi_implementation_tag(self):
+        self.stage_fixture(True)
+
+    def stage_fixture(self, multi):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             source = root / "source"
@@ -32,11 +38,18 @@ class TestBrowserReceipt(unittest.TestCase):
             git("remote", "add", "origin", repo)
             runtime = dict(display_name="Fixture", android_context="optional",
                            implementations=[dict(plugin_id=plugin, family_id="fixture")])
+            if multi:
+                runtime["implementations"] = [
+                    dict(plugin_id=f"{plugin}.{n}", family_id=f"fixture-{n}") for n in ("one", "two")
+                ]
             (config / "runtime.json").write_bytes(json_bytes(runtime))
             (config / "core.toml").write_text(f'repo = "{repo}"\nplugin_id = "{plugin}"\n')
             (config / "web-target.json").write_bytes(json_bytes(dict(target=target, descriptor="web.json")))
             spec = dict(plugin_id=plugin, version="0.1.0-web.1", family_id="fixture",
                         target=target, abi_layout="53484b4900040002")
+            if multi:
+                del spec["family_id"]
+                spec["implementations"] = runtime["implementations"]
             (source / "web.json").write_bytes(json_bytes(spec))
             (source / "adapter.js").write_bytes(b"adapter")
             git("add", ".")
@@ -65,9 +78,12 @@ class TestBrowserReceipt(unittest.TestCase):
                 for key, value in {**payload, "core.json": json_bytes(manifest)}.items():
                     z.writestr(key, value)
             browser = root / "browser"
-            stage(source, repo, commit, plugin, target, bundle, browser, version)
+            notices = root / "notices.html" if multi else None
+            if notices:
+                notices.write_text("test notices")
+            stage(source, repo, commit, plugin, target, bundle, browser, version, notices=notices)
             repeat = root / "repeat"
-            stage(source, repo, commit, plugin, target, bundle, repeat, version)
+            stage(source, repo, commit, plugin, target, bundle, repeat, version, notices=notices)
             self.assertEqual(next(repeat.glob("*.zip")).read_bytes(), next(browser.glob("*.zip")).read_bytes())
             args = SimpleNamespace(repo=repo, commit=commit, plugin_id=plugin, source=source,
                                    tag=version, targets=json.dumps([windows, target]), attribution=None,
